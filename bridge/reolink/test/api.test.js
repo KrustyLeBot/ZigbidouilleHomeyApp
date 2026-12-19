@@ -136,7 +136,7 @@ test('websocket announces a new photo, then its clip', async () => {
 // camera "sleepy" never wakes (closes with "stream not ready").
 async function fakeNeolink() {
   const http = require('http');
-  const state = { admin: null, paths: [], talk: [] };
+  const state = { admin: null, paths: [], talk: [], posts: [] };
   const server = http.createServer((req, res) => {
     let body = '';
     req.on('data', (c) => { body += c; });
@@ -147,6 +147,16 @@ async function fakeNeolink() {
       if (req.url === '/api/auth/login' && req.method === 'POST') {
         const b = JSON.parse(body);
         return state.admin && b.username === state.admin.username && b.password === state.admin.password ? json(200, { token: 'T' }) : json(401, { error: 'wrong' });
+      }
+      if (req.url.startsWith('/api/cameras/') && req.headers.authorization !== 'Bearer T') return json(401, { error: 'auth' });
+      if (req.url === '/api/cameras/floodlight/capabilities') return json(200, { online: true, features: { ptz: true, floodlight: true, talk: true, doorbell: false } });
+      if (req.url === '/api/cameras/sleepy/capabilities') return json(200, { online: false });
+      if (req.url === '/api/cameras/floodlight/ptzpreset' && req.method === 'GET') return json(200, { presets: [{ id: 1, name: 'Gauche' }] });
+      if (req.url === '/api/cameras/floodlight/extras') return json(200, { patrols: [{ id: 0, name: 'Ronde', enabled: true }], guard: { enabled: true, valid: true, timeout: 60 } });
+      if (req.url === '/api/cameras/floodlight/led' && req.method === 'GET') return json(200, { state: 'auto', lightState: 'close' });
+      if (req.method === 'POST' && req.url.startsWith('/api/cameras/floodlight/')) {
+        state.posts.push([req.url.slice('/api/cameras/floodlight'.length), JSON.parse(body)]);
+        return json(200, { ok: true });
       }
       if (req.url === '/api/cameras') {
         if (req.headers.authorization !== 'Bearer T') return json(401, { error: 'auth' });
@@ -179,6 +189,48 @@ async function fakeNeolink() {
   await new Promise((r) => server.listen(0, r));
   return { url: `http://127.0.0.1:${server.address().port}`, state, close: () => { wss.close(); server.closeAllConnections(); server.close(); } };
 }
+
+test('controls: read from neolink, commands checked then relayed', async () => {
+  const { Neolink } = require('../src/neolink');
+  const fake = await fakeNeolink();
+  const neolink = new Neolink({ url: fake.url, username: 'user', password: 'pw' });
+  const { api, base, cams, library } = await setup({ neolink });
+  fs.mkdirSync(path.join(cams, 'sleepy', '2026-12-19'), { recursive: true });
+  fs.writeFileSync(path.join(cams, 'sleepy', '2026-12-19', 'Cam_00_20261219070000.jpg'), 'J');
+  library.poll(true);
+  library.poll(true);
+  const json = { Authorization: AUTH, 'Content-Type': 'application/json' };
+
+  const controls = await (await fetch(`${base}/api/cameras/floodlight/controls`, { headers: { Authorization: AUTH } })).json();
+  assert.deepEqual(controls, {
+    online: true, ptz: true, light: { on: false }, talk: true, doorbell: false,
+    presets: [{ id: 1, name: 'Gauche' }], patrols: [{ id: 0, name: 'Ronde' }], guard: { enabled: true, timeout: 60 },
+  });
+  const asleep = await (await fetch(`${base}/api/cameras/sleepy/controls`, { headers: { Authorization: AUTH } })).json();
+  assert.equal(asleep.online, false);
+
+  const post = (what, body, headers = json) => fetch(`${base}/api/cameras/floodlight/${what}`, { method: 'POST', headers, body: JSON.stringify(body) });
+  assert.equal((await post('ptz', { command: 'left' })).status, 200);
+  assert.equal((await post('light', { on: true })).status, 200);
+  assert.equal((await post('preset', { id: 2, name: ' Droite ', save: true })).status, 200);
+  assert.equal((await post('patrol', { id: 0, run: true })).status, 200);
+  assert.equal((await post('guard', { action: 'set' })).status, 200);
+  // refused before neolink: bad values, not JSON, another site
+  assert.equal((await post('ptz', { command: 'spin' })).status, 400);
+  assert.equal((await post('guard', { timeout: 5 })).status, 400);
+  assert.equal((await post('light', { on: true }, { Authorization: AUTH, 'Content-Type': 'text/plain' })).status, 415);
+  assert.equal((await post('light', { on: true }, { ...json, Origin: 'https://evil.example.com' })).status, 403);
+  assert.equal((await post('light', { on: true }, { 'Content-Type': 'application/json' })).status, 401);
+  assert.deepEqual(fake.state.posts, [
+    ['/ptz', { command: 'left' }],
+    ['/led', { lightState: 'open' }],
+    ['/ptzpreset', { id: 2, name: 'Droite', save: true }],
+    ['/extras/patrol', { id: 0, run: true }],
+    ['/extras/guard', { action: 'set' }],
+  ]);
+  fake.close();
+  await api.close();
+});
 
 test('live: neolink admin created, state merged, stream relayed on websocket and http', async () => {
   const { Neolink } = require('../src/neolink');

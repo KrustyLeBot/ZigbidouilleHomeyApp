@@ -89,6 +89,8 @@ Cloudflare checks them, the bridge never sees a difference.
 | `GET /api/cameras/<id>/live.mp4?stream=main\|sub` | the live view as one progressive fragmented MP4 |
 | `WS /api/live?camera=<id>&stream=main\|sub` | the live view as neolink sends it (for MSE in a browser) |
 | `WS /api/cameras/<id>/talk` | two-way talk: microphone PCM to the camera speaker |
+| `GET /api/cameras/<id>/controls` | what the camera can do from its live view (pan/tilt, presets, light...) |
+| `POST /api/cameras/<id>/ptz\|light\|preset\|patrol\|guard` | one camera command (JSON body, see below) |
 | `GET /api/log?limit=200` | the bridge's own log |
 | `WS /api/events` | `hello`, then `event` messages |
 
@@ -133,6 +135,33 @@ camera goes back to sleep on its own.
   Closed with code `4000`-`4002` and a reason: `talk busy` (someone else is talking), `talk unsupported` (the
   camera has no speaker), `camera offline`, or neolink's talk switch being off. Needs `"ui": { "talk": true }` in
   neolink's `config.json`.
+
+**Camera controls** (through neolink). Ask for them once the live picture shows (the camera is awake then):
+
+```
+GET /api/cameras/<id>/controls
+{ "online": true,
+  "ptz": true,                         // pan/tilt: show the arrows
+  "light": { "on": false } | null,     // null: no light; on null: state unknown
+  "talk": true, "doorbell": false,
+  "presets": [ { "id": 0, "name": "Centre" } ],   // saved positions
+  "patrols": [ { "id": 0, "name": "Ronde" } ],    // patrols saved in the Reolink app
+  "guard": { "enabled": true, "timeout": 60 } | null }   // default position, returned to after <timeout> s
+```
+
+`online: false`: the camera is asleep, ask again during a live view. Commands are `POST` with a JSON body
+(`Content-Type: application/json` required; a browser request from another site is refused), answer
+`200 { "ok": true }` or an error:
+
+| Path | Body |
+|---|---|
+| `ptz` | `{ "command": "up\|down\|left\|right\|stop", "speed": 1-64 }` (send `stop` when the button is let go) |
+| `light` | `{ "on": true\|false }` |
+| `preset` | `{ "id": 0-63 }` goes there; `{ "id": 0-63, "name": "Gauche", "save": true }` saves the current position |
+| `patrol` | `{ "id": 0-63, "run": true\|false }` |
+| `guard` | `{ "action": "set" }` makes the current position the default one, `{ "action": "go" }` goes back to it; also `"enabled": true\|false`, `"timeout": 10-300` (seconds before returning) |
+
+Patrols themselves (which positions, how long) are set in the Reolink app: the camera stores them.
 
 Errors are `{ "error": "<message>" }` with `401` (no or wrong login), `404` (unknown), `502`/`503` (live view
 unavailable).
