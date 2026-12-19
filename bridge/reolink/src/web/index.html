@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Caméras</title>
+<!-- Served by the bridge itself at /, behind the /login form (session cookie).
+     Two views, one page: the list of cameras (#/), and one camera's timeline
+     (#/<camera>), newest first, one row per event; a click plays the clip right
+     there. French only, on purpose. Polls every 10 s, which is plenty for a
+     clip that arrives a few seconds after the motion. Every name that comes
+     from a folder is set with textContent, never as HTML. -->
+<style>
+  :root { --bg:#f6f7f8; --card:#fff; --fg:#1f2937; --muted:#6b7280; --line:#e5e7eb; --accent:#0ea6a6; --warn:#d97706; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#111418; --card:#1b1f24; --fg:#e5e7eb; --muted:#9ca3af; --line:#2d333b; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.45 -apple-system, system-ui, sans-serif; background:var(--bg); color:var(--fg); }
+  header { padding:12px 16px; display:flex; justify-content:space-between; align-items:center; gap:12px; border-bottom:1px solid var(--line); background:var(--card); position:sticky; top:0; z-index:2; }
+  header h1 { font-size:17px; margin:0; display:flex; align-items:center; gap:10px; min-width:0; }
+  header h1 a { color:var(--muted); text-decoration:none; font-weight:400; }
+  button { font:inherit; color:inherit; background:var(--card); border:1px solid var(--line); border-radius:6px; padding:6px 10px; cursor:pointer; }
+  main { max-width:900px; margin:0 auto; padding:16px; }
+  .cameras { display:grid; grid-template-columns:repeat(auto-fill, minmax(240px, 1fr)); gap:14px; }
+  .camera { display:block; text-decoration:none; color:inherit; background:var(--card); border:1px solid var(--line); border-radius:10px; overflow:hidden; }
+  .camera:hover { border-color:var(--accent); }
+  .camera .shot { aspect-ratio:16/9; background:var(--bg); display:block; width:100%; object-fit:cover; }
+  .camera .info { padding:10px 12px; }
+  .camera b { display:block; font-size:15px; }
+  .muted { color:var(--muted); font-size:12px; }
+  h2 { font-size:13px; margin:22px 0 8px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; }
+  .event { background:var(--card); border:1px solid var(--line); border-radius:10px; margin-bottom:8px; overflow:hidden; }
+  .head { display:flex; gap:12px; align-items:center; padding:8px; cursor:pointer; width:100%; border:0; border-radius:0; text-align:left; background:none; }
+  .head:hover { background:var(--bg); }
+  .head img { width:112px; aspect-ratio:16/9; object-fit:cover; border-radius:6px; background:var(--bg); flex:none; }
+  .head .noshot { width:112px; aspect-ratio:16/9; border-radius:6px; background:var(--bg); flex:none; }
+  .head b { font-size:15px; font-variant-numeric:tabular-nums; }
+  .badge { font-size:11px; padding:1px 7px; border-radius:99px; border:1px solid var(--line); color:var(--muted); margin-left:6px; }
+  .badge.wait { color:var(--warn); border-color:var(--warn); }
+  .player { background:#000; }
+  .player video, .player img { display:block; width:100%; max-height:70vh; object-fit:contain; background:#000; }
+  .more { display:block; margin:16px auto; }
+  .empty { text-align:center; color:var(--muted); padding:48px 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">Caméras</h1>
+  <form method="post" action="/logout" style="margin:0"><button type="submit">Se déconnecter</button></form>
+</header>
+<main id="view"></main>
+<script>
+'use strict';
+const view = document.getElementById('view');
+const title = document.getElementById('title');
+const PAGE = 40;
+let state = null; // { camera, events: [], done: bool, openId }
+let timer = null;
+
+function el(tag, props, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (k === 'class') node.className = v;
+    else if (k === 'text') node.textContent = v;
+    else node.setAttribute(k, v);
+  }
+  for (const c of children) if (c) node.append(c);
+  return node;
+}
+
+async function api(path) {
+  const res = await fetch(path, { credentials: 'same-origin' });
+  if (res.status === 401) { location.href = '/login'; throw new Error('Session expirée'); }
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  return res.json();
+}
+
+const pad = (n) => String(n).padStart(2, '0');
+const hhmmss = (t) => { const d = new Date(t); return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()); };
+function ago(t) {
+  const s = Math.max(0, Math.round((Date.now() - t) / 1000));
+  if (s < 60) return 'à l’instant';
+  if (s < 3600) return 'il y a ' + Math.round(s / 60) + ' min';
+  if (s < 86400) return 'il y a ' + Math.round(s / 3600) + ' h';
+  return 'il y a ' + Math.round(s / 86400) + ' j';
+}
+function dayLabel(t) {
+  const d = new Date(t); const today = new Date();
+  const start = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((start(today) - start(d)) / 86400000);
+  if (diff === 0) return 'Aujourd’hui';
+  if (diff === 1) return 'Hier';
+  return d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: d.getFullYear() === today.getFullYear() ? undefined : 'numeric' });
+}
+const size = (b) => (b > 1048576 ? (b / 1048576).toFixed(1) + ' Mo' : Math.round(b / 1024) + ' Ko');
+
+// ---- list of cameras ----
+async function showCameras() {
+  title.textContent = 'Caméras';
+  const { cameras } = await api('/api/cameras');
+  view.replaceChildren();
+  if (!cameras.length) {
+    view.append(el('div', { class: 'empty', text: 'Aucune caméra pour l’instant. Un dossier apparaît dès qu’une caméra envoie son premier fichier.' }));
+    return;
+  }
+  const grid = el('div', { class: 'cameras' });
+  for (const c of cameras) {
+    const shot = c.latest && c.latest.photo ? el('img', { class: 'shot', src: c.latest.photo, loading: 'lazy', alt: '' }) : el('div', { class: 'shot' });
+    const last = c.latest ? 'Dernier : ' + ago(c.latest.time) : 'Aucun événement';
+    const link = el('a', { class: 'camera', href: '#/' + encodeURIComponent(c.id) }, shot,
+      el('div', { class: 'info' }, el('b', { text: c.id }), el('span', { class: 'muted', text: c.events + ' événement' + (c.events > 1 ? 's' : '') + ' · ' + last })));
+    grid.append(link);
+  }
+  view.append(grid);
+}
+
+// ---- one camera's timeline ----
+async function showCamera(id, fresh) {
+  const data = await api('/api/cameras/' + encodeURIComponent(id) + '/events?limit=' + PAGE);
+  if (fresh || !state || state.camera !== id) state = { camera: id, events: [], done: false, openId: null };
+  // merge the first page: new events on top, known ones updated (a clip that just arrived)
+  const known = new Map(state.events.map((e) => [e.id, e]));
+  for (const e of data.events) known.set(e.id, e);
+  state.events = [...known.values()].sort((a, b) => b.time - a.time);
+  if (state.events.length < PAGE) state.done = true;
+  // never rebuild the page under a clip being watched
+  if (state.openId && document.querySelector('.player video')) return;
+  renderCamera();
+}
+
+function renderCamera() {
+  title.replaceChildren(el('a', { href: '#/', text: 'Caméras' }), el('span', { text: '›' }), el('span', { text: state.camera }));
+  view.replaceChildren();
+  if (!state.events.length) {
+    view.append(el('div', { class: 'empty', text: 'Aucun événement pour cette caméra.' }));
+    return;
+  }
+  let day = null;
+  for (const e of state.events) {
+    const label = dayLabel(e.time);
+    if (label !== day) { day = label; view.append(el('h2', { text: label })); }
+    view.append(eventRow(e));
+  }
+  if (!state.done) {
+    const more = el('button', { class: 'more', text: 'Charger plus' });
+    more.addEventListener('click', loadMore);
+    view.append(more);
+  }
+}
+
+function eventRow(e) {
+  const row = el('div', { class: 'event' });
+  const thumb = e.photo ? el('img', { src: e.photo, loading: 'lazy', alt: '' }) : el('div', { class: 'noshot' });
+  const badge = e.video ? el('span', { class: 'badge', text: size(e.videoSize) }) : el('span', { class: 'badge wait', text: 'photo seule' });
+  const head = el('button', { class: 'head', type: 'button' }, thumb,
+    el('div', {}, el('b', { text: hhmmss(e.time) }), badge, el('div', { class: 'muted', text: ago(e.time) })));
+  head.addEventListener('click', () => toggle(row, e));
+  row.append(head);
+  if (state.openId === e.id) row.append(player(e));
+  return row;
+}
+
+function player(e) {
+  const box = el('div', { class: 'player' });
+  if (e.video) {
+    const v = el('video', { controls: '', autoplay: '', playsinline: '', preload: 'metadata', src: e.video });
+    if (e.photo) v.setAttribute('poster', e.photo);
+    box.append(v);
+  } else if (e.photo) {
+    box.append(el('img', { src: e.photo, alt: '' }));
+  }
+  return box;
+}
+
+function toggle(row, e) {
+  const open = state.openId === e.id;
+  document.querySelectorAll('.player').forEach((p) => p.remove());
+  state.openId = open ? null : e.id;
+  if (!open) row.append(player(e));
+}
+
+async function loadMore() {
+  const before = state.events[state.events.length - 1].time;
+  const data = await api('/api/cameras/' + encodeURIComponent(state.camera) + '/events?limit=' + PAGE + '&before=' + before);
+  state.events.push(...data.events.filter((e) => !state.events.some((k) => k.id === e.id)));
+  if (data.events.length < PAGE) state.done = true;
+  state.openId = null;
+  renderCamera();
+}
+
+// ---- routing ----
+async function route(fresh) {
+  const id = decodeURIComponent(location.hash.replace(/^#\/?/, ''));
+  try {
+    if (id) await showCamera(id, fresh); else { state = null; await showCameras(); }
+  } catch (err) {
+    if (err.message !== 'Session expirée') view.replaceChildren(el('div', { class: 'empty', text: 'Erreur : ' + err.message }));
+  }
+}
+window.addEventListener('hashchange', () => route(true));
+route(true);
+timer = setInterval(() => route(false), 10000);
+</script>
+</body>
+</html>

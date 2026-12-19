@@ -1,0 +1,55 @@
+# reolink-bridge on a Synology NAS (docker-compose v1 compatible). Copy to /volume1/docker/reolink-bridge/, next to a
+# `.env` made from .env.example, put the login in auth/htpasswd (see README), then: docker-compose up -d
+#
+# Two containers share the cameras folder:
+# - reolink-ftp: the FTP server the cameras upload to. Port 21 + the passive range, LAN only, never through
+#   Cloudflare. Each camera is set to Remote Directory = its own name, so its clips land in <CAMERAS_DIR>/<name>/.
+# - reolink-bridge: reads that folder (read-only), serves the timeline page and the Homey API on ${API_PORT}.
+#   Behind the Cloudflare tunnel it is reachable as http://reolink-bridge:8686 on the "tunnel" network.
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+
+services:
+  reolink-ftp:
+    image: delfer/alpine-ftp-server
+    container_name: reolink-ftp
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      # name|password|home|uid|gid: the whole cameras folder is this single user's FTP root.
+      USERS: "${FTP_USER:-cameras}|${FTP_PASS:?set FTP_PASS in .env}|/ftp/cameras|${PUID:-1000}|${PGID:-1000}"
+      ADDRESS: ${FTP_ADDRESS:?set FTP_ADDRESS in .env}
+      MIN_PORT: "21000"
+      MAX_PORT: "21010"
+    ports:
+      - "21:21"
+      - "21000-21010:21000-21010"
+    volumes:
+      - ${CAMERAS_DIR}:/ftp/cameras
+
+  reolink-bridge:
+    image: ghcr.io/krustylebot/reolink-bridge:latest
+    container_name: reolink-bridge
+    restart: unless-stopped
+    logging: *logging
+    security_opt: [ "no-new-privileges:true" ]
+    cap_drop: [ ALL ]
+    read_only: true
+    tmpfs: [ "/tmp:rw,noexec,nosuid,nodev,size=16m" ]
+    pids_limit: 64
+    user: "${PUID}:${PGID}"
+    env_file: .env
+    environment:
+      TZ: Europe/Paris
+    volumes:
+      - ${CAMERAS_DIR}:/cameras:ro
+      - ./auth:/auth:ro
+    ports:
+      - "${API_PORT}:8686"
+    mem_limit: 128m
+    networks: [ tunnel ]
+
+networks:
+  tunnel:
+    external: true
