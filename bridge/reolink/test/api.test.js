@@ -136,7 +136,7 @@ test('websocket announces a new photo, then its clip', async () => {
 // camera "sleepy" never wakes (closes with "stream not ready").
 async function fakeNeolink() {
   const http = require('http');
-  const state = { admin: null, paths: [], talk: [], posts: [] };
+  const state = { admin: null, paths: [], talk: [], posts: [], awake: false, pir: 1 };
   const server = http.createServer((req, res) => {
     let body = '';
     req.on('data', (c) => { body += c; });
@@ -154,6 +154,12 @@ async function fakeNeolink() {
       if (req.url === '/api/cameras/floodlight/ptzpreset' && req.method === 'GET') return json(200, { presets: [{ id: 1, name: 'Gauche' }] });
       if (req.url === '/api/cameras/floodlight/extras') return json(200, { patrols: [{ id: 0, name: 'Ronde', enabled: true }], guard: { enabled: true, valid: true, timeout: 60 } });
       if (req.url === '/api/cameras/floodlight/led' && req.method === 'GET') return json(200, { state: 'auto', lightState: 'close' });
+      if (req.url === '/api/cameras/floodlight/pir') {
+        // asleep until a stream is opened, like a battery camera
+        if (!state.awake) return json(503, { error: 'camera offline (reconnecting)' });
+        if (req.method === 'POST') { state.pir = JSON.parse(body).enabled ? 1 : 0; return json(200, { ok: true }); }
+        return json(200, { '@version': '1.1', enable: state.pir, sensitive: 80 });
+      }
       if (req.method === 'POST' && req.url.startsWith('/api/cameras/floodlight/')) {
         state.posts.push([req.url.slice('/api/cameras/floodlight'.length), JSON.parse(body)]);
         return json(200, { ok: true });
@@ -179,6 +185,7 @@ async function fakeNeolink() {
       return;
     }
     state.paths.push(url.searchParams.get('path'));
+    if (url.searchParams.get('path').startsWith('/floodlight/')) state.awake = true;
     wss.handleUpgrade(req, socket, head, (ws) => {
       if (url.searchParams.get('path').startsWith('/sleepy/')) { setTimeout(() => ws.close(1001, 'stream not ready'), 20); return; }
       ws.send(JSON.stringify({ type: 'init', codec: 'avc1.640028', mime: 'video/mp4; codecs="avc1.640028"' }));
@@ -221,6 +228,21 @@ test('controls: read from neolink, commands checked then relayed', async () => {
   assert.equal((await post('light', { on: true }, { Authorization: AUTH, 'Content-Type': 'text/plain' })).status, 415);
   assert.equal((await post('light', { on: true }, { ...json, Origin: 'https://evil.example.com' })).status, 403);
   assert.equal((await post('light', { on: true }, { 'Content-Type': 'application/json' })).status, 401);
+  // PIR: read on the camera (woken through a stream), switched, then read back; the list shows the last read
+  const before = await (await fetch(`${base}/api/cameras`, { headers: { Authorization: AUTH } })).json();
+  assert.equal(before.cameras.find((c) => c.id === 'floodlight').pir, null);
+  const pirNow = await (await fetch(`${base}/api/cameras/floodlight/pir`, { headers: { Authorization: AUTH } })).json();
+  assert.equal(pirNow.enabled, true);
+  assert.ok(pirNow.readAt > 0);
+  assert.deepEqual(fake.state.paths, ['/floodlight/subStream']);
+  const off = await post('pir', { enabled: false });
+  assert.equal(off.status, 200);
+  assert.equal((await off.json()).enabled, false);
+  assert.equal(fake.state.pir, 0);
+  assert.equal((await post('pir', { enabled: 'no' })).status, 400);
+  const after = await (await fetch(`${base}/api/cameras`, { headers: { Authorization: AUTH } })).json();
+  assert.equal(after.cameras.find((c) => c.id === 'floodlight').pir.enabled, false);
+
   assert.deepEqual(fake.state.posts, [
     ['/ptz', { command: 'left' }],
     ['/led', { lightState: 'open' }],

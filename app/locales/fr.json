@@ -116,7 +116,8 @@
     "bridge_unreachable": "Bridge Reolink injoignable",
     "no_camera": "Le bridge ne connaît encore aucune caméra. Règle l'envoi FTP de la caméra vers le serveur FTP du bridge (voir bridge/reolink/README.md), puis déclenche une détection.",
     "locale": "fr-FR",
-    "motion_message": "Mouvement : __camera__ à __time__"
+    "motion_message": "Mouvement : __camera__ à __time__",
+    "pir_not_applied": "La caméra n'a pas pris le nouveau réglage de détection de mouvement."
   },
   "petlibro": {
     "not_configured": "Renseignez d'abord l'adresse, l'identifiant et le mot de passe du pont Petlibro dans les réglages de l'app (onglet Petlibro).",

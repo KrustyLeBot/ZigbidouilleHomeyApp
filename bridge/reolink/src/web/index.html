@@ -42,6 +42,10 @@
   .liveplayer img { opacity:.75; }
   .bigplay { position:absolute; inset:0; margin:auto; width:72px; height:72px; border-radius:50%; border:0; background:rgba(0,0,0,.55); color:#fff; font-size:30px; line-height:72px; padding:0 0 0 6px; cursor:pointer; }
   .bigplay:hover { background:var(--accent); }
+  .pills { display:flex; gap:6px; flex-wrap:wrap; margin-top:4px; }
+  .pill { font-size:11px; padding:1px 8px; border-radius:99px; border:1px solid var(--line); color:var(--muted); }
+  .pill.on { color:#15803d; border-color:#15803d; }
+  .pill.off { color:var(--warn); border-color:var(--warn); }
   .controls { display:flex; flex-direction:column; gap:8px; margin-top:8px; }
   .controls input, .controls select { font:inherit; color:inherit; background:var(--card); border:1px solid var(--line); border-radius:6px; padding:6px 8px; }
   .dpad { display:grid; grid-template-columns:repeat(3, 48px); grid-template-rows:repeat(3, 40px); gap:4px; }
@@ -118,8 +122,12 @@ async function showCameras() {
   for (const c of cameras) {
     const shot = c.latest && c.latest.photo ? el('img', { class: 'shot', src: c.latest.photo, loading: 'lazy', alt: '' }) : el('div', { class: 'shot' });
     const last = c.latest ? 'Dernier : ' + ago(c.latest.time) : 'Aucun événement';
+    const pills = el('div', { class: 'pills' });
+    if (c.battery !== null && c.battery !== undefined) pills.append(el('span', { class: 'pill', text: '🔋 ' + c.battery + ' %' + (c.charging ? ' ⚡' : '') }));
+    // the PIR state as last read on the camera (reading it here would wake it)
+    if (c.pir) pills.append(el('span', { class: 'pill ' + (c.pir.enabled ? 'on' : 'off'), title: 'Lu sur la caméra ' + ago(c.pir.readAt), text: c.pir.enabled ? 'PIR activé' : 'PIR désactivé' }));
     const link = el('a', { class: 'camera', href: '#/' + encodeURIComponent(c.id) }, shot,
-      el('div', { class: 'info' }, el('b', { text: c.id }), el('span', { class: 'muted', text: c.events + ' événement' + (c.events > 1 ? 's' : '') + ' · ' + last })));
+      el('div', { class: 'info' }, el('b', { text: c.id }), el('span', { class: 'muted', text: c.events + ' événement' + (c.events > 1 ? 's' : '') + ' · ' + last }), pills));
     grid.append(link);
   }
   view.append(grid);
@@ -188,8 +196,12 @@ function liveBox(cameraId, snapshot) {
   const controls = el('div', { class: 'controls' });
   // the buttons appear once the picture is there: the camera is awake and can say what it supports
   const showControls = () => {
+    // the PIR row first: it is read on the camera, awake now that the picture is there
+    const pir = el('div', { class: 'row' });
+    controls.replaceChildren(pir);
+    pirRow(cameraId, pir, status);
     api('/api/cameras/' + encodeURIComponent(cameraId) + '/controls')
-      .then((c) => { if (live && c.online) controls.replaceChildren(...controlBar(cameraId, c, status)); })
+      .then((c) => { if (live && c.online) controls.append(...controlBar(cameraId, c, status)); })
       .catch(() => { /* no buttons: the live view still works */ });
   };
   const idle = () => {
@@ -214,6 +226,40 @@ async function command(cameraId, what, body) {
     try { message = (await res.json()).error || message; } catch (err) { /* keep the status */ }
     throw new Error(message);
   }
+}
+
+// The motion sensor switch, read on the camera itself (never a cached value).
+function pirRow(cameraId, row, status) {
+  const state = el('span', { class: 'pill', text: 'PIR : lecture…' });
+  const toggle = el('button', { type: 'button', text: '…' });
+  toggle.disabled = true;
+  let enabled = null;
+  const show = (value) => {
+    enabled = value;
+    state.className = 'pill ' + (value ? 'on' : 'off');
+    state.textContent = value ? 'PIR activé' : 'PIR désactivé';
+    toggle.textContent = value ? 'Désactiver la détection' : 'Activer la détection';
+    toggle.disabled = false;
+  };
+  toggle.addEventListener('click', async () => {
+    toggle.disabled = true;
+    state.textContent = 'PIR : envoi…';
+    try {
+      const res = await fetch('/api/cameras/' + encodeURIComponent(cameraId) + '/pir', {
+        method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: !enabled }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'HTTP ' + res.status);
+      show(data.enabled); // what the camera reads back, not what was asked
+    } catch (err) {
+      status.textContent = 'PIR : ' + err.message;
+      if (enabled !== null) show(enabled);
+    }
+  });
+  row.append(el('span', { class: 'muted', text: 'Détection de mouvement' }), state, toggle);
+  api('/api/cameras/' + encodeURIComponent(cameraId) + '/pir')
+    .then((data) => show(data.enabled))
+    .catch((err) => { state.textContent = 'PIR : illisible'; state.title = err.message; });
 }
 
 // Buttons under the live picture, only for what the camera has.
