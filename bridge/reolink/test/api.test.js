@@ -10,11 +10,12 @@ const bcrypt = require('bcryptjs');
 const { Library } = require('../src/library');
 const { Htpasswd } = require('../src/htpasswd');
 const { startApi } = require('../src/api');
+const { WebSocketServer } = require('ws');
 
 const AUTH = `Basic ${Buffer.from('user:secret').toString('base64')}`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function setup() {
+async function setup(extra = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rlb-api-'));
   const htFile = path.join(root, 'htpasswd');
   fs.writeFileSync(htFile, `user:${bcrypt.hashSync('secret', 4)}\n`);
@@ -27,7 +28,7 @@ async function setup() {
   library.poll(true);
   library.primed = true;
   const api = await startApi({
-    port: 0, htpasswd: new Htpasswd(htFile), library, version: 'test', rtspTemplate: 'rtsp://nas:8554/{camera}/mainStream',
+    port: 0, htpasswd: new Htpasswd(htFile), library, version: 'test', rtspTemplate: 'rtsp://nas:8554/{camera}/mainStream', ...extra,
   });
   const base = `http://127.0.0.1:${api.port}`;
   return { api, base, library, dir, cams };
@@ -127,4 +128,45 @@ test('websocket announces a new photo, then its clip', async () => {
   const refused = new WebSocket(`${base2.replace('http', 'ws')}/api/events`);
   await new Promise((resolve) => refused.on('error', resolve));
   await api2.close();
+});
+
+test('live view: relays neolink\'s stream behind the login, only for known cameras', async () => {
+  // a stand-in for neolink: a JSON meta message, then a binary fragment
+  const fake = new WebSocketServer({ port: 0 });
+  const paths = [];
+  fake.on('connection', (ws, req) => {
+    paths.push(decodeURIComponent(req.url));
+    ws.send(JSON.stringify({ meta: { mime: 'video/mp4; codecs="avc1.640028"' } }));
+    ws.send(Buffer.from([1, 2, 3]), { binary: true });
+  });
+  const { api, base } = await setup({ neolinkUrl: `http://127.0.0.1:${fake.address().port}` });
+  const wsBase = base.replace('http', 'ws');
+  assert.equal((await (await fetch(`${base}/api/cameras`, { headers: { Authorization: AUTH } })).json()).cameras[0].live, true);
+
+  // no login, or an unknown camera: refused
+  await assert.rejects(() => new Promise((resolve, reject) => {
+    const ws = new WebSocket(`${wsBase}/api/live?camera=floodlight`);
+    ws.on('open', resolve);
+    ws.on('error', reject);
+  }));
+  await assert.rejects(() => new Promise((resolve, reject) => {
+    const ws = new WebSocket(`${wsBase}/api/live?camera=../x`, { headers: { Authorization: AUTH } });
+    ws.on('open', resolve);
+    ws.on('error', reject);
+  }));
+
+  const got = await new Promise((resolve, reject) => {
+    const ws = new WebSocket(`${wsBase}/api/live?camera=floodlight&stream=sub`, { headers: { Authorization: AUTH } });
+    const seen = [];
+    ws.on('message', (data, isBinary) => {
+      seen.push(isBinary ? [...data] : JSON.parse(data.toString()));
+      if (seen.length === 2) { ws.close(); resolve(seen); }
+    });
+    ws.on('error', reject);
+  });
+  assert.match(got[0].meta.mime, /avc1/);
+  assert.deepEqual(got[1], [1, 2, 3]);
+  assert.deepEqual(paths, ['/api/stream?path=/floodlight/subStream']);
+  fake.close();
+  await api.close();
 });

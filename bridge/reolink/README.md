@@ -88,6 +88,7 @@ battery camera when someone watches it).
 | `HTPASSWD_FILE` | `/auth/htpasswd` | bcrypt (`-B`) or `{SHA}` hashes |
 | `HTTP_PORT` | `8686` | |
 | `RTSP_URL_TEMPLATE` | none | e.g. `rtsp://host:8654/{camera}/mainStream` |
+| `NEOLINK_URL` | none | neolink's web port by the host's LAN IP, e.g. `http://192.168.1.10:8655`. Enables the live view on the web page: the bridge relays neolink's fragmented-MP4 websocket (`/api/live?camera=<id>&stream=main\|sub`) behind its own login. Keep neolink's port 8655 LAN-only (it has its own, separate accounts). |
 | `LOG_LEVEL` | `info` | `debug` for more |
 
 ## Develop

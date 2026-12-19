@@ -24,6 +24,7 @@ const config = {
   htpasswdFile: process.env.HTPASSWD_FILE || '/auth/htpasswd',
   // Where a camera's live stream is, so Homey can offer it ({camera} = the folder name).
   rtspTemplate: (process.env.RTSP_URL_TEMPLATE || '').trim() || null,
+  neolinkUrl: (process.env.NEOLINK_URL || '').trim().replace(/\/+$/, '') || null,
 };
 
 async function main() {
@@ -33,7 +34,7 @@ async function main() {
   }
   const library = new Library({ root: config.camerasDir });
   library.start();
-  const api = await startApi({ port: config.httpPort, htpasswd, library, version, rtspTemplate: config.rtspTemplate });
+  const api = await startApi({ port: config.httpPort, htpasswd, library, version, rtspTemplate: config.rtspTemplate, neolinkUrl: config.neolinkUrl });
 
   log.info('bridge', `reolink-bridge ${version} up, reading ${path.resolve(config.camerasDir)}`);
 

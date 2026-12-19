@@ -119,11 +119,11 @@ async function showCameras() {
 // ---- one camera's timeline ----
 async function showCamera(id, fresh) {
   const data = await api('/api/cameras/' + encodeURIComponent(id) + '/events?limit=' + PAGE);
-  if (fresh || !state || state.camera !== id) state = { camera: id, events: [], done: false, openId: null, rtsp: null };
-  if (state.rtsp === null) {
+  if (fresh || !state || state.camera !== id) state = { camera: id, events: [], done: false, openId: null, live: null };
+  if (state.live === null) {
     const { cameras } = await api('/api/cameras');
     const me = cameras.find((c) => c.id === id);
-    state.rtsp = (me && me.rtsp) || '';
+    state.live = Boolean(me && me.live);
   }
   // merge the first page: new events on top, known ones updated (a clip that just arrived)
   const known = new Map(state.events.map((e) => [e.id, e]));
@@ -136,9 +136,11 @@ async function showCamera(id, fresh) {
 }
 
 function renderCamera() {
+  // a live view in progress must not be rebuilt by a poll: keep it
+  if (live) return;
   title.replaceChildren(el('a', { href: '#/', text: 'Caméras' }), el('span', { text: '›' }), el('span', { text: state.camera }));
   view.replaceChildren();
-  if (state.rtsp) view.append(liveBox(state.rtsp));
+  if (state.live) view.append(liveBox(state.camera));
   if (!state.events.length) {
     view.append(el('div', { class: 'empty', text: 'Aucun événement pour cette caméra.' }));
     return;
@@ -156,18 +158,116 @@ function renderCamera() {
   }
 }
 
-// Live view: a browser cannot play RTSP, so this is the link for a player such
-// as VLC (login: the same as this page). Opening it wakes a sleeping camera.
-function liveBox(url) {
+// ---- live view ----
+// The bridge relays neolink's stream: one JSON "meta" message (it carries the
+// MIME type), then fragmented-MP4 chunks, which Media Source Extensions play
+// without any plugin. A sleeping camera needs a few seconds to wake up.
+let live = null; // { ws, video, stop() }
+
+function stopLive() {
+  if (live) live.stop();
+  live = null;
+}
+
+function liveBox(cameraId) {
   const box = el('div', { class: 'live' });
-  const copy = el('button', { type: 'button', text: 'Copier le lien' });
-  copy.addEventListener('click', async () => {
-    try { await navigator.clipboard.writeText(url); copy.textContent = 'Copié'; } catch (err) { copy.textContent = 'Copie impossible'; }
+  const status = el('span', { class: 'muted', text: '' });
+  const button = el('button', { type: 'button', text: 'Voir en direct' });
+  const stage = el('div', { class: 'player' });
+  stage.hidden = true;
+  button.addEventListener('click', () => {
+    if (live) { stopLive(); stage.hidden = true; stage.replaceChildren(); button.textContent = 'Voir en direct'; status.textContent = ''; return; }
+    stage.hidden = false;
+    button.textContent = 'Arrêter';
+    startLive(cameraId, 'main', stage, status);
   });
-  box.append(
-    el('div', { class: 'row' }, el('b', { text: 'Vue en direct' }), el('code', { text: url }), copy),
-    el('div', { class: 'muted', text: 'À ouvrir dans VLC ou un lecteur RTSP, avec le même identifiant que cette page. Une caméra endormie met quelques secondes à se réveiller.' }));
+  box.append(el('div', { class: 'row' }, el('b', { text: 'Vue en direct' }), status, button), stage);
   return box;
+}
+
+function startLive(cameraId, quality, stage, status) {
+  stopLive();
+  stage.replaceChildren();
+  const video = el('video', { controls: '', autoplay: '', muted: '', playsinline: '' });
+  video.muted = true;
+  stage.append(video);
+  status.textContent = 'Connexion à la caméra…';
+
+  const MS = window.ManagedMediaSource || window.MediaSource;
+  if (!MS) { status.textContent = 'Ce navigateur ne sait pas lire le direct.'; return; }
+
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const ws = new WebSocket(proto + '//' + location.host + '/api/live?camera=' + encodeURIComponent(cameraId) + '&stream=' + quality);
+  ws.binaryType = 'arraybuffer';
+  const queue = [];
+  let mediaSource = null;
+  let buffer = null;
+  let gotMedia = false;
+
+  const pump = () => {
+    if (!buffer || buffer.updating || !queue.length) return;
+    // join what is waiting: one append per chunk is slow on a busy page
+    let size = 0;
+    const take = [];
+    while (queue.length && size < 1.5e6) { const c = queue.shift(); take.push(c); size += c.byteLength; }
+    const all = new Uint8Array(size);
+    let off = 0;
+    for (const c of take) { all.set(new Uint8Array(c), off); off += c.byteLength; }
+    try { buffer.appendBuffer(all); } catch (err) { status.textContent = 'Erreur de lecture : ' + err.message; }
+  };
+
+  const setup = (meta) => {
+    let mime = meta.mime;
+    if (!MS.isTypeSupported(mime)) {
+      if (quality === 'main') {
+        // typically H.265 on the main stream: the sub stream is usually H.264
+        status.textContent = 'Format non pris en charge, essai en qualité réduite…';
+        ws.close();
+        startLive(cameraId, 'sub', stage, status);
+      } else {
+        status.textContent = 'Format vidéo non pris en charge par ce navigateur (' + mime + ').';
+      }
+      return;
+    }
+    mediaSource = new MS();
+    video.src = URL.createObjectURL(mediaSource);
+    mediaSource.addEventListener('sourceopen', () => {
+      buffer = mediaSource.addSourceBuffer(mime);
+      buffer.mode = 'segments';
+      buffer.addEventListener('updateend', () => {
+        // keep the last 30 s only, and stay close to the live edge
+        if (video.buffered.length) {
+          const end = video.buffered.end(video.buffered.length - 1);
+          const start = video.buffered.start(0);
+          if (video.currentTime - start > 30 && !buffer.updating) { try { buffer.remove(start, video.currentTime - 10); } catch (err) { /* retried next time */ } }
+          if (end - video.currentTime > 2.5) video.currentTime = end - 0.5;
+        }
+        pump();
+      });
+      pump();
+    }, { once: true });
+  };
+
+  ws.addEventListener('message', (e) => {
+    if (typeof e.data === 'string') {
+      try { setup(JSON.parse(e.data).meta || JSON.parse(e.data)); } catch (err) { status.textContent = 'Réponse inattendue de la caméra.'; }
+      return;
+    }
+    if (!gotMedia) { gotMedia = true; status.textContent = 'En direct'; }
+    queue.push(e.data);
+    pump();
+  });
+  ws.addEventListener('close', () => { if (!gotMedia && live && live.ws === ws) status.textContent = 'Flux indisponible : la caméra ne répond pas.'; });
+
+  live = {
+    ws,
+    stop() {
+      try { ws.close(); } catch (err) { /* already closed */ }
+      if (video.src) URL.revokeObjectURL(video.src);
+      video.removeAttribute('src');
+      video.load();
+    },
+  };
 }
 
 function eventRow(e) {
@@ -212,6 +312,7 @@ async function loadMore() {
 
 // ---- routing ----
 async function route(fresh) {
+  if (fresh) stopLive();
   const id = decodeURIComponent(location.hash.replace(/^#\/?/, ''));
   try {
     if (id) await showCamera(id, fresh); else { state = null; await showCameras(); }

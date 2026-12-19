@@ -19,7 +19,7 @@
 const fs = require('fs');
 const path = require('path');
 const http = require('http');
-const { WebSocketServer } = require('ws');
+const { WebSocketServer, WebSocket } = require('ws');
 const log = require('./log');
 const { Sessions } = require('./sessions');
 
@@ -31,7 +31,7 @@ const SECURITY = {
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'same-origin',
   'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
-    + "img-src 'self'; media-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+    + "img-src 'self'; media-src 'self' blob:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
 };
 const HTML_HEADERS = { ...SECURITY, 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' };
 const PING_MS = 30000;
@@ -77,7 +77,7 @@ function clientAddress(req) {
 
 const mediaUrl = (rel) => `/media/${rel.split('/').map(encodeURIComponent).join('/')}`;
 
-function startApi({ port, htpasswd, library, version, rtspTemplate }) {
+function startApi({ port, htpasswd, library, version, rtspTemplate, neolinkUrl }) {
   const sessions = new Sessions();
   const authenticate = (req) => htpasswd.checkHeader(req.headers.authorization) || sessions.user(req);
 
@@ -94,6 +94,7 @@ function startApi({ port, htpasswd, library, version, rtspTemplate }) {
     events: c.events,
     latest: c.latest ? eventJson(c.latest) : null,
     rtsp: rtspTemplate ? rtspTemplate.replace(/\{camera\}/g, encodeURIComponent(c.id)) : null,
+    live: Boolean(neolinkUrl),
   });
 
   // GET /media/<relative path>, with Range support: a browser must be able to
@@ -203,11 +204,59 @@ function startApi({ port, htpasswd, library, version, rtspTemplate }) {
     return send(res, 404, { error: 'not found' });
   });
 
+  // --- websocket: /api/live?camera=<id>&stream=main|sub ---
+  // The live view for the web page. The bridge does not touch the camera:
+  // neolink (a sibling container) speaks the camera's protocol and serves the
+  // stream as fragmented MP4 over a websocket (a JSON "meta" message, then the
+  // binary fragments), which a browser plays with Media Source Extensions.
+  // This only puts the bridge's login in front of it, so neolink's own port
+  // never has to be reachable from outside.
+  const liveSockets = new Set();
+  const liveServer = new WebSocketServer({ noServer: true });
+  const liveProxy = (req, socket, head, url, user) => {
+    const camera = url.searchParams.get('camera') || '';
+    const stream = url.searchParams.get('stream') === 'sub' ? 'subStream' : 'mainStream';
+    // The id must be a camera the bridge knows: it ends up in the upstream URL.
+    if (!neolinkUrl || !library.camera(camera)) {
+      socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+    liveServer.handleUpgrade(req, socket, head, (client) => {
+      const target = `${neolinkUrl.replace(/^http/i, 'ws')}/api/stream?path=${encodeURIComponent(`/${camera}/${stream}`)}`;
+      log.info('api', `live view of ${camera}/${stream} opened by ${user}`);
+      const upstream = new WebSocket(target, { handshakeTimeout: 10000 });
+      liveSockets.add(client);
+      const end = () => {
+        liveSockets.delete(client);
+        client.terminate();
+        upstream.terminate();
+      };
+      upstream.on('message', (data, isBinary) => {
+        if (client.readyState === 1) client.send(data, { binary: isBinary });
+      });
+      upstream.on('error', (err) => {
+        log.warn('api', `live view of ${camera}: ${err.message}`);
+        end();
+      });
+      upstream.on('close', end);
+      client.on('close', () => {
+        log.info('api', `live view of ${camera} closed`);
+        end();
+      });
+      client.on('error', end);
+    });
+  };
+
   // --- websocket: /api/events ---
   const wss = new WebSocketServer({ noServer: true });
   server.on('upgrade', (req, socket, head) => {
     const url = new URL(req.url, 'http://bridge');
-    const user = url.pathname === '/api/events' ? authenticate(req) : null;
+    const user = url.pathname === '/api/events' || url.pathname === '/api/live' ? authenticate(req) : null;
+    if (user && url.pathname === '/api/live') {
+      liveProxy(req, socket, head, url, user);
+      return;
+    }
     if (!user) {
       socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
       socket.destroy();
@@ -258,6 +307,7 @@ function startApi({ port, htpasswd, library, version, rtspTemplate }) {
           clearInterval(pinger);
           library.off('event', onEvent);
           for (const ws of wss.clients) ws.terminate();
+          for (const ws of liveSockets) ws.terminate();
           wss.close();
           server.closeAllConnections();
           server.close(() => r());
