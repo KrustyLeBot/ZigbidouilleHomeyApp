@@ -185,7 +185,8 @@ async function fakeNeolink() {
       return;
     }
     state.paths.push(url.searchParams.get('path'));
-    if (url.searchParams.get('path').startsWith('/floodlight/')) state.awake = true;
+    // the camera answers commands a little after its stream opens, not at once
+    if (url.searchParams.get('path').startsWith('/floodlight/')) setTimeout(() => { state.awake = true; }, 300);
     wss.handleUpgrade(req, socket, head, (ws) => {
       if (url.searchParams.get('path').startsWith('/sleepy/')) { setTimeout(() => ws.close(1001, 'stream not ready'), 20); return; }
       ws.send(JSON.stringify({ type: 'init', codec: 'avc1.640028', mime: 'video/mp4; codecs="avc1.640028"' }));

@@ -22,6 +22,7 @@ const REQUEST_TIMEOUT = 8000;
 const STATUS_TTL = 15000;
 // A sleeping battery camera needs a few seconds to wake up and log in.
 const WAKE_TIMEOUT = 25000;
+const WAKE_RETRY = 1000;
 
 // How a camera's light is switched, as neolink's own Home Assistant bridge does
 // it: a floodlight, or a spotlight without a white-LED HTTP API (the Solar
@@ -156,24 +157,28 @@ class Neolink {
   }
 
   // Runs `fn` with the camera awake. A battery camera asleep has no session in
-  // neolink (its calls answer 503): opening its sub stream wakes it, and once
-  // neolink sends the stream's first message the camera answers commands.
-  // The stream is closed right after, so the camera can sleep again.
+  // neolink (its calls answer 503 "camera offline"): opening its sub stream
+  // wakes it. neolink may send the stream's first (JSON) message at once from
+  // what it remembers, before the camera is really back, so `fn` is tried again
+  // every second until it stops answering 503, with the stream held open so the
+  // camera stays up. The stream is closed right after: the camera can sleep.
   async awake(camera, fn) {
     const first = await fn();
     if (first.status !== 503) return first;
+    const deadline = Date.now() + WAKE_TIMEOUT;
     let ws = null;
+    let closed = null; // the reason, once neolink ends the stream
     try {
-      const ready = new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error('la caméra ne s’est pas réveillée à temps')), WAKE_TIMEOUT);
-        this.openSocket('/api/stream', { path: `/${camera}/subStream` }, camera, () => { clearTimeout(timer); resolve(); })
-          .then((socket) => {
-            ws = socket;
-            socket.on('close', (code, reason) => { clearTimeout(timer); reject(new Error(reason.toString() || 'la caméra ne répond pas')); });
-          }, (err) => { clearTimeout(timer); reject(err); });
-      });
-      await ready;
-      return await fn();
+      ws = await this.openSocket('/api/stream', { path: `/${camera}/subStream` }, camera, null);
+      ws.on('close', (code, reason) => { closed = reason.toString() || 'la caméra ne répond pas'; });
+      ws.on('error', (err) => { closed = err.message; });
+      for (;;) {
+        await new Promise((resolve) => setTimeout(resolve, WAKE_RETRY));
+        const res = await fn();
+        if (res.status !== 503) return res;
+        if (closed) throw Object.assign(new Error(closed), { status: 503 });
+        if (Date.now() > deadline) throw Object.assign(new Error('la caméra ne s’est pas réveillée à temps'), { status: 503 });
+      }
     } finally {
       if (ws) ws.terminate();
     }
