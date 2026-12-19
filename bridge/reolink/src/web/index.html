@@ -42,6 +42,10 @@
   .liveplayer img { opacity:.75; }
   .bigplay { position:absolute; inset:0; margin:auto; width:72px; height:72px; border-radius:50%; border:0; background:rgba(0,0,0,.55); color:#fff; font-size:30px; line-height:72px; padding:0 0 0 6px; cursor:pointer; }
   .bigplay:hover { background:var(--accent); }
+  .controls { display:flex; flex-direction:column; gap:8px; margin-top:8px; }
+  .controls input, .controls select { font:inherit; color:inherit; background:var(--card); border:1px solid var(--line); border-radius:6px; padding:6px 8px; }
+  .dpad { display:grid; grid-template-columns:repeat(3, 48px); grid-template-rows:repeat(3, 40px); gap:4px; }
+  .dpad .pad { padding:0; touch-action:none; user-select:none; }
   .player video, .player img { display:block; width:100%; max-height:70vh; object-fit:contain; background:#000; }
   .more { display:block; margin:16px auto; }
   .live { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin-bottom:6px; }
@@ -181,18 +185,118 @@ function liveBox(cameraId, snapshot) {
   const box = el('div', { class: 'live' });
   const status = el('span', { class: 'muted', text: 'Appuie sur lecture pour voir la caméra en direct.' });
   const stage = el('div', { class: 'player liveplayer' });
+  const controls = el('div', { class: 'controls' });
+  // the buttons appear once the picture is there: the camera is awake and can say what it supports
+  const showControls = () => {
+    api('/api/cameras/' + encodeURIComponent(cameraId) + '/controls')
+      .then((c) => { if (live && c.online) controls.replaceChildren(...controlBar(cameraId, c, status)); })
+      .catch(() => { /* no buttons: the live view still works */ });
+  };
   const idle = () => {
+    controls.replaceChildren();
     const play = el('button', { type: 'button', class: 'bigplay', 'aria-label': 'Lire le direct', text: '▶' });
-    play.addEventListener('click', () => startLive(cameraId, 'main', stage, status, idle));
+    play.addEventListener('click', () => startLive(cameraId, 'main', stage, status, idle, showControls));
     stage.replaceChildren(snapshot ? el('img', { src: snapshot, alt: '' }) : el('div', { class: 'blank' }), play);
     status.textContent = 'Appuie sur lecture pour voir la caméra en direct.';
   };
   idle();
-  box.append(el('div', { class: 'row' }, el('b', { text: 'Vue en direct' }), status), stage);
+  box.append(el('div', { class: 'row' }, el('b', { text: 'Vue en direct' }), status), stage, controls);
   return box;
 }
 
-function startLive(cameraId, quality, stage, status, onStop) {
+async function command(cameraId, what, body) {
+  const res = await fetch('/api/cameras/' + encodeURIComponent(cameraId) + '/' + what, {
+    method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  if (res.status === 401) { location.href = '/login'; throw new Error('Session expirée'); }
+  if (!res.ok) {
+    let message = 'HTTP ' + res.status;
+    try { message = (await res.json()).error || message; } catch (err) { /* keep the status */ }
+    throw new Error(message);
+  }
+}
+
+// Buttons under the live picture, only for what the camera has.
+function controlBar(cameraId, c, status) {
+  const rows = [];
+  const run = (what, body, done) => command(cameraId, what, body)
+    .then(() => { if (done) status.textContent = done; })
+    .catch((err) => { status.textContent = 'Commande refusée : ' + err.message; });
+
+  if (c.light) {
+    let on = c.light.on === true;
+    const light = el('button', { type: 'button' });
+    const label = () => { light.textContent = on ? '💡 Éteindre la lumière' : '💡 Allumer la lumière'; };
+    label();
+    light.addEventListener('click', () => { on = !on; label(); run('light', { on }); });
+    rows.push(el('div', { class: 'row' }, light));
+  }
+
+  if (c.ptz) {
+    // moves while the button is held, stops when it is let go
+    const move = (command, text) => {
+      const b = el('button', { type: 'button', class: 'pad', 'aria-label': command, text });
+      let moving = false;
+      const stop = () => { if (moving) { moving = false; run('ptz', { command: 'stop' }); } };
+      b.addEventListener('pointerdown', (e) => { e.preventDefault(); b.setPointerCapture(e.pointerId); moving = true; run('ptz', { command }); });
+      b.addEventListener('pointerup', stop);
+      b.addEventListener('pointercancel', stop);
+      b.addEventListener('lostpointercapture', stop);
+      return b;
+    };
+    rows.push(el('div', { class: 'dpad' },
+      el('span'), move('up', '▲'), el('span'),
+      move('left', '◀'), el('span'), move('right', '▶'),
+      el('span'), move('down', '▼'), el('span')));
+
+    const presets = el('div', { class: 'row' });
+    const fillPresets = () => {
+      const pick = el('select', { 'aria-label': 'Position enregistrée' });
+      for (const p of c.presets) pick.append(el('option', { value: String(p.id), text: p.name }));
+      const go = el('button', { type: 'button', text: 'Y aller' });
+      go.addEventListener('click', () => run('preset', { id: Number(pick.value) }, 'Déplacement vers « ' + pick.selectedOptions[0].textContent + ' »'));
+      const name = el('input', { type: 'text', maxlength: '31', placeholder: 'Nom (gauche, centre…)' });
+      const save = el('button', { type: 'button', text: 'Enregistrer ici' });
+      save.addEventListener('click', () => {
+        const n = name.value.trim();
+        if (!n) { name.focus(); return; }
+        // same name: overwrite that slot; otherwise the first free one
+        const same = c.presets.find((p) => p.name.toLowerCase() === n.toLowerCase());
+        let id = same ? same.id : 0;
+        while (!same && c.presets.some((p) => p.id === id)) id++;
+        if (id > 63) { status.textContent = 'Plus de place pour une position.'; return; }
+        command(cameraId, 'preset', { id, name: n, save: true }).then(() => {
+          if (!same) c.presets.push({ id, name: n });
+          name.value = '';
+          status.textContent = 'Position « ' + n + ' » enregistrée.';
+          fillPresets();
+        }, (err) => { status.textContent = 'Commande refusée : ' + err.message; });
+      });
+      presets.replaceChildren(...(c.presets.length ? [pick, go] : []), name, save);
+    };
+    fillPresets();
+    rows.push(presets);
+
+    if (c.guard) {
+      const set = el('button', { type: 'button', text: 'Définir ici' });
+      set.addEventListener('click', () => run('guard', { action: 'set', enabled: true }, 'Position par défaut enregistrée : la caméra y revient seule.'));
+      const go = el('button', { type: 'button', text: 'Y revenir' });
+      go.addEventListener('click', () => run('guard', { action: 'go' }));
+      rows.push(el('div', { class: 'row' }, el('span', { class: 'muted', text: 'Position par défaut' }), set, go));
+    }
+
+    for (const p of c.patrols) {
+      const start = el('button', { type: 'button', text: 'Lancer' });
+      start.addEventListener('click', () => run('patrol', { id: p.id, run: true }, 'Ronde « ' + p.name + ' » lancée.'));
+      const stop = el('button', { type: 'button', text: 'Arrêter' });
+      stop.addEventListener('click', () => run('patrol', { id: p.id, run: false }, 'Ronde arrêtée.'));
+      rows.push(el('div', { class: 'row' }, el('span', { class: 'muted', text: 'Ronde « ' + p.name + ' »' }), start, stop));
+    }
+  }
+  return rows;
+}
+
+function startLive(cameraId, quality, stage, status, onStop, onMedia) {
   stopLive();
   stage.replaceChildren();
   const video = el('video', { controls: '', autoplay: '', muted: '', playsinline: '' });
@@ -241,7 +345,7 @@ function startLive(cameraId, quality, stage, status, onStop) {
         // typically H.265 on the main stream: the sub stream is usually H.264
         status.textContent = 'Format non pris en charge, essai en qualité réduite…';
         ws.close();
-        startLive(cameraId, 'sub', stage, status, onStop);
+        startLive(cameraId, 'sub', stage, status, onStop, onMedia);
       } else {
         status.textContent = 'Format vidéo non pris en charge par ce navigateur (' + mime + ').';
       }
@@ -273,7 +377,7 @@ function startLive(cameraId, quality, stage, status, onStop) {
       try { setup(JSON.parse(e.data).meta || JSON.parse(e.data)); } catch (err) { status.textContent = 'Réponse inattendue de la caméra.'; }
       return;
     }
-    if (!gotMedia) { gotMedia = true; status.textContent = 'En direct'; }
+    if (!gotMedia) { gotMedia = true; status.textContent = 'En direct'; if (onMedia) setTimeout(onMedia, 0); }
     queue.push(e.data);
     pump();
   });

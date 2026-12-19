@@ -194,6 +194,8 @@ function startApi({ port, htpasswd, library, version, neolink = null, liveWaitMs
       }
       return serveMedia(req, res, rel);
     }
+    const control = /^\/api\/cameras\/([^/]+)\/(ptz|light|preset|patrol|guard)$/.exec(url.pathname);
+    if (req.method === 'POST' && control) return cameraCommand(req, res, decodeURIComponent(control[1]), control[2], user);
     if (req.method !== 'GET') return send(res, 404, { error: 'not found' });
 
     if (url.pathname === '/api/cameras') {
@@ -201,6 +203,8 @@ function startApi({ port, htpasswd, library, version, neolink = null, liveWaitMs
         cameras: library.cameras().map((c) => cameraJson(c, states.get(c.id))),
       }));
     }
+    const controls = /^\/api\/cameras\/([^/]+)\/controls$/.exec(url.pathname);
+    if (controls) return cameraControls(res, decodeURIComponent(controls[1]));
     const liveMp4 = /^\/api\/cameras\/([^/]+)\/live\.mp4$/.exec(url.pathname);
     if (liveMp4) return liveHttp(req, res, decodeURIComponent(liveMp4[1]), url.searchParams.get('stream'));
     const events = /^\/api\/cameras\/([^/]+)\/events$/.exec(url.pathname);
@@ -277,6 +281,77 @@ function startApi({ port, htpasswd, library, version, neolink = null, liveWaitMs
         end(4002, err.message);
       });
     });
+  };
+
+  // --- camera controls (pan/tilt, presets, patrols, guard, light), via neolink ---
+  const cameraControls = (res, camera) => {
+    if (!neolink) return send(res, 404, { error: 'camera controls need neolink (NEOLINK_URL)' });
+    if (!library.camera(camera)) return send(res, 404, { error: `unknown camera ${camera}` });
+    return neolink.controls(camera).then((c) => {
+      const { lightKind, ...shown } = c;
+      send(res, 200, shown);
+    }, (err) => send(res, 502, { error: err.message }));
+  };
+
+  // Checks a command body; returns the body for neolink, or an error message.
+  const PTZ_COMMANDS = ['up', 'down', 'left', 'right', 'stop'];
+  const commandBody = (kind, b) => {
+    const int = (v, min, max) => Number.isInteger(v) && v >= min && v <= max;
+    switch (kind) {
+      case 'ptz':
+        if (!PTZ_COMMANDS.includes(b.command)) return `command: ${PTZ_COMMANDS.join('|')}`;
+        if (b.speed !== undefined && !int(b.speed, 1, 64)) return 'speed: 1-64';
+        return { command: b.command, ...(b.speed !== undefined ? { speed: b.speed } : {}) };
+      case 'light':
+        return typeof b.on === 'boolean' ? { on: b.on } : 'on: true|false';
+      case 'preset':
+        if (!int(b.id, 0, 63)) return 'id: 0-63';
+        if (b.save === true) {
+          const name = typeof b.name === 'string' ? b.name.trim() : '';
+          return name.length >= 1 && name.length <= 31 ? { id: b.id, name, save: true } : 'name: 1-31 characters';
+        }
+        return { id: b.id };
+      case 'patrol':
+        return int(b.id, 0, 63) && typeof b.run === 'boolean' ? { id: b.id, run: b.run } : 'id: 0-63 and run: true|false';
+      case 'guard': {
+        const out = {};
+        if (b.action !== undefined) { if (!['set', 'go'].includes(b.action)) return 'action: set|go'; out.action = b.action; }
+        if (b.enabled !== undefined) { if (typeof b.enabled !== 'boolean') return 'enabled: true|false'; out.enabled = b.enabled; }
+        if (b.timeout !== undefined) { if (!int(b.timeout, 10, 300)) return 'timeout: 10-300 seconds'; out.timeout = b.timeout; }
+        return Object.keys(out).length ? out : 'action (set|go), enabled and/or timeout';
+      }
+      default: return 'unknown command';
+    }
+  };
+
+  const cameraCommand = async (req, res, camera, kind, user) => {
+    // JSON only, and from this site only: a form on another site cannot send it
+    // with the user's cookie
+    if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) return send(res, 415, { error: 'send JSON' });
+    const origin = req.headers.origin;
+    if (origin && origin !== 'null') {
+      let host = null;
+      try { host = new URL(origin).host; } catch (err) { /* bad origin: refused below */ }
+      if (host !== req.headers.host) return send(res, 403, { error: 'cross-site request refused' });
+    }
+    if (!neolink) return send(res, 404, { error: 'camera controls need neolink (NEOLINK_URL)' });
+    if (!library.camera(camera)) return send(res, 404, { error: `unknown camera ${camera}` });
+    let body;
+    try {
+      body = JSON.parse((await readBody(req)) || '{}');
+    } catch (err) {
+      return send(res, 400, { error: 'bad JSON' });
+    }
+    const checked = commandBody(kind, body && typeof body === 'object' ? body : {});
+    if (typeof checked === 'string') return send(res, 400, { error: checked });
+    try {
+      const out = await neolink.command(camera, kind, checked);
+      if (kind !== 'ptz') log.info('control', `${camera}: ${kind} ${JSON.stringify(checked)} by ${user} -> ${out.status}`);
+      if (out.status >= 200 && out.status < 300) return send(res, 200, { ok: true });
+      return send(res, out.status === 401 ? 502 : out.status, { error: (out.data && out.data.error) || `neolink HTTP ${out.status}` });
+    } catch (err) {
+      return send(res, 502, { error: err.message });
+    }
   };
 
   // --- websocket: /api/cameras/<id>/talk (two-way talk, relayed to neolink) ---

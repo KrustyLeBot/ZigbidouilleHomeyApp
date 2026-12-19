@@ -85,6 +85,73 @@ class Neolink {
     return res.data;
   }
 
+  // Any call with the session, signing in again once if the token expired.
+  // Resolves to { status, data }: neolink's own errors come back as data.error.
+  async request(method, path, body) {
+    await this.session();
+    let res = await this.call(method, path, body);
+    if (res.status === 401 && this.username) {
+      await this.session(true);
+      res = await this.call(method, path, body);
+    }
+    return res;
+  }
+
+  // What can be done on a camera from its live view: pan/tilt (with presets,
+  // patrols and the guard position, the place it returns to by itself), its
+  // light, two-way talk. Asked when a live view starts (the camera is awake
+  // then); a feature neolink cannot read is left out (false / empty), never an
+  // error. A light reads { on } (null when its state is unknown).
+  async controls(camera) {
+    const base = `/api/cameras/${encodeURIComponent(camera)}`;
+    const caps = await this.request('GET', `${base}/capabilities`);
+    if (caps.status !== 200 || !caps.data) throw new Error(`neolink capabilities: ${(caps.data && caps.data.error) || `HTTP ${caps.status}`}`);
+    if (caps.data.online === false) return { online: false, ptz: false, light: null, talk: false, doorbell: false, presets: [], patrols: [], guard: null };
+    const f = caps.data.features || {};
+    const lightKind = f.floodlight ? 'floodlight' : f.whiteLed || f.spotlight ? 'whiteled' : null;
+    const quiet = (promise) => promise.then((r) => (r.status === 200 ? r.data : null), () => null);
+    const [presets, extras, light] = await Promise.all([
+      f.ptz ? quiet(this.request('GET', `${base}/ptzpreset`)) : null,
+      f.ptz ? quiet(this.request('GET', `${base}/extras`)) : null,
+      lightKind === 'floodlight' ? quiet(this.request('GET', `${base}/led`))
+        : lightKind === 'whiteled' ? quiet(this.request('GET', `${base}/whiteled`)) : null,
+    ]);
+    let lightOn = null;
+    if (light && lightKind === 'floodlight' && typeof light.lightState === 'string') lightOn = light.lightState === 'open';
+    if (light && lightKind === 'whiteled' && typeof light.on === 'boolean') lightOn = light.on;
+    return {
+      online: true,
+      ptz: Boolean(f.ptz),
+      light: lightKind ? { on: lightOn } : null,
+      lightKind,
+      talk: Boolean(f.talk),
+      doorbell: Boolean(f.doorbell),
+      presets: ((presets && presets.presets) || []).map((p) => ({ id: p.id, name: p.name })),
+      patrols: ((extras && extras.patrols) || []).map((p) => ({ id: p.id, name: p.name })),
+      guard: extras && extras.guard ? { enabled: Boolean(extras.guard.enabled), timeout: extras.guard.timeout ?? null } : null,
+    };
+  }
+
+  // One camera command. `kind` and `body` were checked by the caller.
+  async command(camera, kind, body) {
+    const base = `/api/cameras/${encodeURIComponent(camera)}`;
+    switch (kind) {
+      case 'ptz': return this.request('POST', `${base}/ptz`, body);
+      case 'preset': return this.request('POST', `${base}/ptzpreset`, body);
+      case 'patrol': return this.request('POST', `${base}/extras/patrol`, body);
+      case 'guard': return this.request('POST', `${base}/extras/guard`, body);
+      case 'light': {
+        // the floodlight is switched through the LED state; a white LED has its own call
+        const caps = await this.request('GET', `${base}/capabilities`);
+        const f = (caps.data && caps.data.features) || {};
+        if (f.floodlight) return this.request('POST', `${base}/led`, { lightState: body.on ? 'open' : 'close' });
+        if (f.whiteLed || f.spotlight) return this.request('POST', `${base}/whiteled`, { on: body.on });
+        return { status: 404, data: { error: 'this camera has no light' } };
+      }
+      default: throw new Error(`unknown command ${kind}`);
+    }
+  }
+
   // Camera name -> { online, asleep, battery }, cached a few seconds: every
   // page poll asks for it. A neolink that does not answer gives an empty map,
   // never an error: the clip history must not depend on it.
