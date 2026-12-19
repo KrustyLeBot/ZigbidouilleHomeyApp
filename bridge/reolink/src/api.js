@@ -89,6 +89,12 @@ function startApi({ port, htpasswd, library, version, neolink = null, liveWaitMs
     video: e.video ? mediaUrl(e.video) : null,
     videoSize: e.videoSize,
   });
+  const pirState = new Map(); // camera id -> { enabled, readAt (ms) }
+  const pirRead = (id, value) => {
+    const entry = { enabled: value.enabled, readAt: Date.now() };
+    pirState.set(id, entry);
+    return entry;
+  };
   // `state` is neolink's view of the camera (online, asleep, battery), when
   // neolink runs and knows it under the same name as the camera's folder.
   const cameraJson = (c, state) => ({
@@ -102,6 +108,9 @@ function startApi({ port, htpasswd, library, version, neolink = null, liveWaitMs
     asleep: state ? state.asleep : null,
     battery: state ? state.battery : null,
     charging: state ? state.charging : null,
+    // the PIR switch as last read ON THE CAMERA, and when: reading it again
+    // would wake a battery camera, so a list shows this, the live view reads fresh
+    pir: pirState.get(c.id) || null,
   });
   const cameraStates = async () => (neolink ? neolink.status() : new Map());
 
@@ -194,7 +203,7 @@ function startApi({ port, htpasswd, library, version, neolink = null, liveWaitMs
       }
       return serveMedia(req, res, rel);
     }
-    const control = /^\/api\/cameras\/([^/]+)\/(ptz|light|preset|patrol|guard)$/.exec(url.pathname);
+    const control = /^\/api\/cameras\/([^/]+)\/(ptz|light|preset|patrol|guard|pir)$/.exec(url.pathname);
     if (req.method === 'POST' && control) return cameraCommand(req, res, decodeURIComponent(control[1]), control[2], user);
     if (req.method !== 'GET') return send(res, 404, { error: 'not found' });
 
@@ -203,6 +212,8 @@ function startApi({ port, htpasswd, library, version, neolink = null, liveWaitMs
         cameras: library.cameras().map((c) => cameraJson(c, states.get(c.id))),
       }));
     }
+    const pir = /^\/api\/cameras\/([^/]+)\/pir$/.exec(url.pathname);
+    if (pir) return readPir(res, decodeURIComponent(pir[1]));
     const controls = /^\/api\/cameras\/([^/]+)\/controls$/.exec(url.pathname);
     if (controls) return cameraControls(res, decodeURIComponent(controls[1]));
     const liveMp4 = /^\/api\/cameras\/([^/]+)\/live\.mp4$/.exec(url.pathname);
@@ -283,6 +294,16 @@ function startApi({ port, htpasswd, library, version, neolink = null, liveWaitMs
     });
   };
 
+  // GET /api/cameras/<id>/pir: read on the camera now (waking it if needed)
+  const readPir = (res, camera) => {
+    if (!neolink) return send(res, 404, { error: 'the PIR switch needs neolink (NEOLINK_URL)' });
+    if (!library.camera(camera)) return send(res, 404, { error: `unknown camera ${camera}` });
+    return neolink.pir(camera).then(
+      (value) => send(res, 200, pirRead(camera, value)),
+      (err) => send(res, err.status === 404 ? 404 : 502, { error: err.message }),
+    );
+  };
+
   // --- camera controls (pan/tilt, presets, patrols, guard, light), via neolink ---
   const cameraControls = (res, camera) => {
     if (!neolink) return send(res, 404, { error: 'camera controls need neolink (NEOLINK_URL)' });
@@ -304,6 +325,8 @@ function startApi({ port, htpasswd, library, version, neolink = null, liveWaitMs
         return { command: b.command, ...(b.speed !== undefined ? { speed: b.speed } : {}) };
       case 'light':
         return typeof b.on === 'boolean' ? { on: b.on } : 'on: true|false';
+      case 'pir':
+        return typeof b.enabled === 'boolean' ? { enabled: b.enabled } : 'enabled: true|false';
       case 'preset':
         if (!int(b.id, 0, 63)) return 'id: 0-63';
         if (b.save === true) {
@@ -344,6 +367,16 @@ function startApi({ port, htpasswd, library, version, neolink = null, liveWaitMs
     }
     const checked = commandBody(kind, body && typeof body === 'object' ? body : {});
     if (typeof checked === 'string') return send(res, 400, { error: checked });
+    if (kind === 'pir') {
+      try {
+        const read = pirRead(camera, await neolink.setPir(camera, checked.enabled));
+        log.info('control', `${camera}: PIR ${checked.enabled ? 'on' : 'off'} by ${user} -> camera reads ${read.enabled ? 'on' : 'off'}`);
+        return send(res, 200, read);
+      } catch (err) {
+        log.warn('control', `${camera}: PIR ${checked.enabled ? 'on' : 'off'} by ${user} failed: ${err.message}`);
+        return send(res, err.status === 404 ? 404 : 502, { error: err.message });
+      }
+    }
     try {
       const out = await neolink.command(camera, kind, checked);
       if (kind !== 'ptz') log.info('control', `${camera}: ${kind} ${JSON.stringify(checked)} by ${user} -> ${out.status}`);
@@ -496,6 +529,10 @@ function startApi({ port, htpasswd, library, version, neolink = null, liveWaitMs
   const onEvent = ({ phase, event }) => {
     log.info(`Camera ${event.camera}`, `${phase} ${event.id}`);
     broadcast({ type: 'event', phase, camera: event.camera, event: eventJson(event) });
+    // a camera that just sent a photo is awake: a free chance to refresh its PIR state
+    if (neolink && phase === 'photo') {
+      neolink.pir(event.camera, { wake: false }).then((value) => pirRead(event.camera, value), () => { /* asleep again: keep the last one */ });
+    }
   };
   library.on('event', onEvent);
 

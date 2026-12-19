@@ -49,21 +49,24 @@ function authHeader(cfg) {
   return `Basic ${Buffer.from(`${cfg.username}:${cfg.password}`).toString('base64')}`;
 }
 
-// JSON GET on the bridge. Rejects with the bridge's own error message when it
-// gives one, so the settings page and the pairing screen show something a
-// human can act on.
-function request(homey, path) {
+// JSON call on the bridge (GET unless `method` says otherwise). Rejects with
+// the bridge's own error message when it gives one, so the settings page, the
+// pairing screen and a failed flow card show something a human can act on.
+// `timeout`: a call that wakes a battery camera takes longer than a read.
+function request(homey, path, { method = 'GET', body, timeout = REQUEST_TIMEOUT } = {}) {
   const cfg = config(homey);
   if (!cfg) return Promise.reject(new Error(homey.__('reolink.not_configured')));
   const url = new URL(path, `${cfg.url}/`);
   const lib = url.protocol === 'https:' ? https : http;
 
   return new Promise((resolve, reject) => {
-    const req = lib.request(url, {
-      method: 'GET',
-      headers: { Authorization: authHeader(cfg), Accept: 'application/json' },
-      timeout: REQUEST_TIMEOUT,
-    }, (res) => {
+    const headers = { Authorization: authHeader(cfg), Accept: 'application/json' };
+    const payload = body === undefined ? null : Buffer.from(JSON.stringify(body));
+    if (payload) {
+      headers['Content-Type'] = 'application/json';
+      headers['Content-Length'] = payload.length;
+    }
+    const req = lib.request(url, { method, headers, timeout }, (res) => {
       const chunks = [];
       res.on('data', (c) => chunks.push(c));
       res.on('end', () => {
@@ -80,9 +83,9 @@ function request(homey, path) {
         return resolve(data);
       });
     });
-    req.on('timeout', () => req.destroy(new Error(`no answer from the bridge within ${REQUEST_TIMEOUT / 1000} s`)));
+    req.on('timeout', () => req.destroy(new Error(`no answer from the bridge within ${timeout / 1000} s`)));
     req.on('error', reject);
-    req.end();
+    req.end(payload || undefined);
   });
 }
 

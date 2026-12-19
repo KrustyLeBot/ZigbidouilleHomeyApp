@@ -56,9 +56,12 @@ class ZigbidouilleApp extends Homey.App {
   }
 
   // Reolink cameras (drivers/reolink-camera). The "Motion detected" trigger
-  // fires from the device; this only reconnects the bridge's event stream when
-  // its address or login is saved in the app settings (Settings -> Reolink).
+  // fires from the device; here: the PIR on/off action, and a reconnect of the
+  // bridge's event stream when its address or login is saved in the app
+  // settings (Settings -> Reolink).
   registerReolinkFlows() {
+    this.homey.flow.getActionCard('reolink_set_pir')
+      .registerRunListener(({ device, state }) => device.setPir(state === 'on'));
     this.homey.settings.on('set', (key) => {
       if (/^reolink_/.test(key)) reolinkBridge.reconnect();
     });

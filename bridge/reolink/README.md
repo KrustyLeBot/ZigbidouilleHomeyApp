@@ -89,6 +89,8 @@ Cloudflare checks them, the bridge never sees a difference.
 | `GET /api/cameras/<id>/live.mp4?stream=main\|sub` | the live view as one progressive fragmented MP4 |
 | `WS /api/live?camera=<id>&stream=main\|sub` | the live view as neolink sends it (for MSE in a browser) |
 | `WS /api/cameras/<id>/talk` | two-way talk: microphone PCM to the camera speaker |
+| `GET /api/cameras/<id>/pir` | the motion sensor switch, read on the camera now (wakes it) |
+| `POST /api/cameras/<id>/pir` | `{ "enabled": true\|false }`: switch it, then read it back from the camera |
 | `GET /api/cameras/<id>/controls` | what the camera can do from its live view (pan/tilt, presets, light...) |
 | `POST /api/cameras/<id>/ptz\|light\|preset\|patrol\|guard` | one camera command (JSON body, see below) |
 | `GET /api/log?limit=200` | the bridge's own log |
@@ -101,7 +103,8 @@ A **camera**:
   "latest": event | null, "snapshot": "/media/.../x.jpg" | null,
   "live": true,                       // a live view is configured (NEOLINK_URL)
   "online": true, "asleep": true,     // neolink's view, null when neolink is off or does not know the camera
-  "battery": 87, "charging": false }  // percent; null when unknown
+  "battery": 87, "charging": false,   // percent; null when unknown
+  "pir": { "enabled": true, "readAt": 1766180000000 } | null }   // last PIR read on the camera, see below
 ```
 
 An **event** (one detection: a photo, then its clip):
@@ -135,6 +138,16 @@ camera goes back to sleep on its own.
   Closed with code `4000`-`4002` and a reason: `talk busy` (someone else is talking), `talk unsupported` (the
   camera has no speaker), `camera offline`, or neolink's talk switch being off. Needs `"ui": { "talk": true }` in
   neolink's `config.json`.
+
+**PIR (motion sensor) switch** (through neolink). Always read on the camera itself, never from a cache:
+
+- `GET /api/cameras/<id>/pir` wakes the camera if it sleeps (a few seconds), reads its switch and answers
+  `{ "enabled": true, "readAt": <ms> }`. Call it when a live view opens (the camera is awake then anyway).
+- `POST /api/cameras/<id>/pir` with `{ "enabled": false }` (JSON) wakes the camera, switches it, reads it back and
+  answers the same shape: `enabled` is what the camera holds after the write.
+- `GET /api/cameras` gives each camera's `pir`: `{ "enabled", "readAt" }` from the last of those reads (also
+  refreshed for free when a camera sends a photo, since it is awake then), or `null` if never read. A list must not
+  call `GET .../pir` for every camera: it would wake them all. Show `readAt` with it.
 
 **Camera controls** (through neolink). Ask for them once the live picture shows (the camera is awake then):
 

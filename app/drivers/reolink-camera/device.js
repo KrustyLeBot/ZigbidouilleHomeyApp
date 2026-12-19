@@ -7,8 +7,9 @@
 //     (Homey's own "send a push notification with an image" card takes it, so
 //     notifications stay entirely in the user's flows);
 //   - alarm_motion, on for a short while.
-// Nothing here talks to the camera: the live view and the clip history are on
-// the bridge's web page and in the mobile app, not on the Homey tile.
+// The live view and the clip history are on the bridge's web page and in the
+// mobile app, not on the Homey tile. The one command sent to the camera (through
+// the bridge, which wakes it) is the PIR switch of the flow card.
 
 const Homey = require('homey');
 const errlog = require('../../lib/errlog');
@@ -17,6 +18,8 @@ const bridge = require('../../lib/reolink-bridge');
 // alarm_motion is a pulse: the camera only reports "something moved", never
 // "it stopped", so it falls back on its own.
 const MOTION_HOLD_MS = 30000;
+// Switching the PIR wakes a sleeping battery camera first (up to ~25 s on the bridge).
+const PIR_TIMEOUT = 45000;
 
 class ReolinkCameraDevice extends Homey.Device {
   async onInit() {
@@ -88,6 +91,19 @@ class ReolinkCameraDevice extends Homey.Device {
     await this.homey.flow.getDeviceTriggerCard('reolink_motion').trigger(this, tokens, {}).catch((err) => {
       errlog.add(`${this.getName()}: trigger reolink_motion`, err);
     });
+  }
+
+  // "Motion detection (PIR) on/off" card: the bridge wakes the camera, switches
+  // its PIR and reads it back. Rejects (the flow shows the bridge's reason) if
+  // the camera did not end up in the asked state.
+  async setPir(enabled) {
+    const result = await bridge.request(this.homey, `/api/cameras/${encodeURIComponent(this.cameraId)}/pir`, {
+      method: 'POST',
+      body: { enabled },
+      timeout: PIR_TIMEOUT,
+    });
+    if (!result || result.enabled !== enabled) throw new Error(this.homey.__('reolink.pir_not_applied'));
+    return true;
   }
 
   async onDeleted() {

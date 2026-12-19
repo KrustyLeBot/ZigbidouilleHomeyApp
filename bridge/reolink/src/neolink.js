@@ -20,6 +20,8 @@ const log = require('./log');
 
 const REQUEST_TIMEOUT = 8000;
 const STATUS_TTL = 15000;
+// A sleeping battery camera needs a few seconds to wake up and log in.
+const WAKE_TIMEOUT = 25000;
 
 // How a camera's light is switched, as neolink's own Home Assistant bridge does
 // it: a floodlight, or a spotlight without a white-LED HTTP API (the Solar
@@ -28,6 +30,17 @@ const STATUS_TTL = 15000;
 function lightOf(f) {
   if (f.whiteLed) return 'whiteled';
   if (f.floodlight || f.spotlight) return 'floodlight';
+  return null;
+}
+
+// The PIR settings come back as the camera's XML turned into JSON: the switch
+// is an "enable" field (1/0), at the top or one level down.
+function findEnable(data) {
+  if (!data || typeof data !== 'object') return null;
+  if ('enable' in data) return Number(data.enable) === 1 || data.enable === true;
+  for (const value of Object.values(data)) {
+    if (value && typeof value === 'object' && 'enable' in value) return Number(value.enable) === 1 || value.enable === true;
+  }
   return null;
 }
 
@@ -140,6 +153,59 @@ class Neolink {
       patrols: ((extras && extras.patrols) || []).map((p) => ({ id: p.id, name: p.name })),
       guard: extras && extras.guard ? { enabled: Boolean(extras.guard.enabled), timeout: extras.guard.timeout ?? null } : null,
     };
+  }
+
+  // Runs `fn` with the camera awake. A battery camera asleep has no session in
+  // neolink (its calls answer 503): opening its sub stream wakes it, and once
+  // neolink sends the stream's first message the camera answers commands.
+  // The stream is closed right after, so the camera can sleep again.
+  async awake(camera, fn) {
+    const first = await fn();
+    if (first.status !== 503) return first;
+    let ws = null;
+    try {
+      const ready = new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('la caméra ne s’est pas réveillée à temps')), WAKE_TIMEOUT);
+        this.openSocket('/api/stream', { path: `/${camera}/subStream` }, camera, () => { clearTimeout(timer); resolve(); })
+          .then((socket) => {
+            ws = socket;
+            socket.on('close', (code, reason) => { clearTimeout(timer); reject(new Error(reason.toString() || 'la caméra ne répond pas')); });
+          }, (err) => { clearTimeout(timer); reject(err); });
+      });
+      await ready;
+      return await fn();
+    } finally {
+      if (ws) ws.terminate();
+    }
+  }
+
+  // The PIR (motion sensor) switch, read on the camera itself, never from a
+  // cache: { enabled }. `wake` false: only if the camera is awake already.
+  async pir(camera, { wake = true } = {}) {
+    const path = `/api/cameras/${encodeURIComponent(camera)}/pir`;
+    const get = () => this.request('GET', path);
+    const res = wake ? await this.awake(camera, get) : await get();
+    if (res.status !== 200 || !res.data) {
+      const err = new Error((res.data && res.data.error) || `neolink HTTP ${res.status}`);
+      err.status = res.status;
+      throw err;
+    }
+    const enabled = findEnable(res.data);
+    if (enabled === null) throw new Error('neolink gave no PIR state');
+    return { enabled };
+  }
+
+  // Switches the PIR, then reads it back from the camera: the answer is what
+  // the camera holds, not what was asked.
+  async setPir(camera, enabled) {
+    const path = `/api/cameras/${encodeURIComponent(camera)}/pir`;
+    const res = await this.awake(camera, () => this.request('POST', path, { enabled }));
+    if (res.status !== 200) {
+      const err = new Error((res.data && res.data.error) || `neolink HTTP ${res.status}`);
+      err.status = res.status;
+      throw err;
+    }
+    return this.pir(camera);
   }
 
   // One camera command. `kind` and `body` were checked by the caller.
