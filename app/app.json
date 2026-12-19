@@ -1,7 +1,7 @@
 {
   "id": "com.jerome.zigbidouille",
   "version": "1.1.0",
-  "compatibility": ">=12.7.0",
+  "compatibility": ">=12.3.0",
   "sdk": 3,
   "platforms": [
     "local"
@@ -3265,7 +3265,7 @@
               "en": "Camera",
               "fr": "Caméra"
             },
-            "example": "CameraPiscine"
+            "example": "Garden"
           },
           {
             "name": "time",

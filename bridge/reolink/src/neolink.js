@@ -1,0 +1,142 @@
+'use strict';
+
+// The bridge's link to neolink (borexola/neolink.net), the sibling container
+// that speaks the cameras' own protocol (Baichuan over UDP for battery
+// cameras: it wakes a sleeping camera when a viewer opens its stream).
+//
+// The bridge uses two things from it, and keeps both behind its own login:
+//   - the live stream, as fragmented MP4 over a websocket (one JSON "init"
+//     message with the MIME type, then the init segment, then one fragment per
+//     frame or GOP), relayed to the browser and to the mobile app;
+//   - the cameras' state (online, asleep, battery), merged into /api/cameras.
+//
+// neolink's web API is open until an admin account exists, and the first
+// visitor may create it. The bridge creates that admin itself on first contact
+// (from the LAN, which neolink requires), with the bridge's own login, and
+// then signs in with it, so the API is never left open.
+
+const { WebSocket } = require('ws');
+const log = require('./log');
+
+const REQUEST_TIMEOUT = 8000;
+const STATUS_TTL = 15000;
+
+class Neolink {
+  constructor({ url, username, password, fetchImpl = fetch }) {
+    this.url = url.replace(/\/+$/, '');
+    this.username = username || null;
+    this.password = password || null;
+    this.fetch = fetchImpl;
+    this.token = null;
+    this.statusCache = null; // { at, cameras: Map }
+  }
+
+  async call(method, path, body, withToken = true) {
+    const headers = { Accept: 'application/json' };
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    if (withToken && this.token) headers.Authorization = `Bearer ${this.token}`;
+    const res = await this.fetch(`${this.url}${path}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT),
+    });
+    let data = null;
+    try {
+      data = await res.json();
+    } catch (err) {
+      // not JSON: the status says enough
+    }
+    return { status: res.status, data };
+  }
+
+  // A valid session token, or null when no account is configured (neolink
+  // then has to be left open, LAN-only). Creates the admin on a fresh neolink.
+  async session(force = false) {
+    if (!this.username) return null;
+    if (this.token && !force) return this.token;
+    this.token = null;
+    const { data: status } = await this.call('GET', '/api/auth/status', undefined, false);
+    if (status && status.setupRequired) {
+      const setup = await this.call('POST', '/api/auth/setup', { username: this.username, password: this.password }, false);
+      if (setup.status >= 300 && setup.status !== 409) {
+        throw new Error(`neolink refused to create its admin account: ${(setup.data && setup.data.error) || setup.status}`);
+      }
+      log.info('neolink', `admin account "${this.username}" created: neolink's web API now needs a login`);
+    }
+    const login = await this.call('POST', '/api/auth/login', { username: this.username, password: this.password }, false);
+    if (login.status !== 200 || !login.data || !login.data.token) {
+      throw new Error(`neolink login failed: ${(login.data && login.data.error) || login.status} (BRIDGE_USERNAME / BRIDGE_PASSWORD)`);
+    }
+    this.token = login.data.token;
+    return this.token;
+  }
+
+  // GET with the session, signing in again once if the token expired.
+  async get(path) {
+    await this.session();
+    let res = await this.call('GET', path);
+    if (res.status === 401 && this.username) {
+      await this.session(true);
+      res = await this.call('GET', path);
+    }
+    if (res.status !== 200) throw new Error(`neolink ${path}: HTTP ${res.status}`);
+    return res.data;
+  }
+
+  // Camera name -> { online, asleep, battery }, cached a few seconds: every
+  // page poll asks for it. A neolink that does not answer gives an empty map,
+  // never an error: the clip history must not depend on it.
+  async status() {
+    if (this.statusCache && Date.now() - this.statusCache.at < STATUS_TTL) return this.statusCache.cameras;
+    const cameras = new Map();
+    try {
+      const list = await this.get('/api/cameras');
+      for (const c of Array.isArray(list) ? list : (list && list.cameras) || []) {
+        cameras.set(c.name, {
+          online: Boolean(c.online),
+          asleep: Boolean(c.asleep),
+          battery: c.battery && Number.isFinite(c.battery.percent) ? c.battery.percent : null,
+          charging: c.battery ? Boolean(c.battery.charging) : null,
+          streams: (c.streams || []).map((s) => s.kind),
+        });
+      }
+    } catch (err) {
+      log.warn('neolink', `camera state unavailable: ${err.message}`);
+    }
+    this.statusCache = { at: Date.now(), cameras };
+    return cameras;
+  }
+
+  // Opens neolink's live websocket for one camera. `stream` is "mainStream" or
+  // "subStream". `onMessage(data, isBinary)` is attached before the socket
+  // opens: neolink may send its first message in the same packet as the
+  // handshake, which a listener added after 'open' would miss. Rejects if
+  // neolink cannot be reached or refuses (404: no such camera in its config).
+  async openStream(camera, stream, onMessage) {
+    const attempt = async (force) => {
+      const token = await this.session(force);
+      const query = `path=${encodeURIComponent(`/${camera}/${stream}`)}${token ? `&token=${encodeURIComponent(token)}` : ''}`;
+      const ws = new WebSocket(`${this.url.replace(/^http/i, 'ws')}/api/stream?${query}`, { handshakeTimeout: REQUEST_TIMEOUT });
+      ws.on('message', onMessage);
+      return new Promise((resolve, reject) => {
+        ws.once('open', () => resolve(ws));
+        ws.once('unexpected-response', (req, res) => {
+          ws.terminate();
+          const err = new Error(res.statusCode === 404 ? `neolink knows no camera "${camera}" (its config.json name must match the folder)` : `neolink answered HTTP ${res.statusCode}`);
+          err.status = res.statusCode;
+          reject(err);
+        });
+        ws.once('error', reject);
+      });
+    };
+    try {
+      return await attempt(false);
+    } catch (err) {
+      if (err.status === 401 && this.username) return attempt(true);
+      throw err;
+    }
+  }
+}
+
+module.exports = { Neolink };

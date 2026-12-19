@@ -1,7 +1,7 @@
 # reolink-bridge
 
-The local home of what Reolink cameras upload by FTP: a timeline web page per camera, and an authenticated
-API plus event websocket for the Homey app. No cloud, no account.
+The local home of what Reolink cameras upload by FTP: a timeline web page per camera with a live view, and an
+authenticated API for the Homey app and a mobile app. No cloud, no Reolink account.
 
 ```
 cameras --FTP--> <CAMERAS_DIR>/<camera>/<date>/*.jpg|*.mp4
@@ -16,20 +16,21 @@ its name is the camera's id everywhere (page, API, Homey).
 
 ## Why FTP
 
-A battery camera sleeps, and nothing on the network can wake it. What it does on its own, when its PIR fires, is
-wake up and upload: first a JPG, a few seconds later the MP4. Uploading to an FTP server on the LAN works with the
+A battery camera sleeps. What it does on its own, when its PIR fires, is wake up and upload: first a JPG, a few
+seconds later the MP4. Uploading to an FTP server on the LAN works with the
 internet cut. Both Reolink and this bridge stay local.
 
 ## Install (Synology)
 
 1. Copy `docker-compose.yml` to `/volume1/docker/reolink-bridge/`, and `.env.example` to `.env` next to it.
    Fill it in. `CAMERAS_DIR` is created by hand and owned by `PUID:PGID`.
-2. Make the login, as for the other bridges:
+2. Set the login in `.env`: `BRIDGE_USERNAME` / `BRIDGE_PASSWORD`. It is **the** login, set in this one place: the
+   web page, the API (Homey, mobile app) and neolink's admin account all use it (neolink needs the password itself,
+   which a hash cannot give, hence the environment rather than an htpasswd file). More users of the page and API
+   can go in an optional `auth/htpasswd` (bcrypt):
    ```
-   mkdir auth
-   docker run --rm -i httpd:2.4-alpine htpasswd -inB -C 10 <user> > auth/htpasswd   # type the password, Enter
+   docker run --rm -i httpd:2.4-alpine htpasswd -inB -C 10 <user> >> auth/htpasswd   # type the password, Enter
    ```
-   Every user of the file may log in. The file is read again when it changes.
 3. `docker-compose up -d`. The page is on `http://<nas>:8686`.
 
 ### Each camera (Reolink Client or app, Surveillance, FTP)
@@ -45,50 +46,107 @@ internet cut. Both Reolink and this bridge stay local.
 Also set the camera's time zone and date: its file names carry its own clock. The bridge only uses those stamps to
 pair a photo with its clip, and shows the time the file reached the disk instead.
 
+## Live view (neolink)
+
+A battery camera speaks only Reolink's own protocol (Baichuan, over UDP), and has no RTSP of its own. The
+`reolink-neolink` service ([neolink.net](https://github.com/borexola/neolink.net)) speaks it, wakes a sleeping camera
+when someone opens its stream, and serves the stream as fragmented MP4 over a websocket. The bridge relays that stream
+behind its own login, so neolink is never exposed: only the bridge is.
+
+- neolink's `config/config.json` lists each camera under **the same name as its FTP folder**, with its IP, UID and
+  password (the camera's credentials stay there, nowhere else). It needs `network_mode: host` for UDP.
+- Set `NEOLINK_URL` (neolink's web port, by the host's LAN IP: the bridge is not on the host network). neolink's API
+  is open until an admin account exists, and the first visitor may create it: on its first contact the bridge creates
+  that admin with its own login (`BRIDGE_USERNAME` / `BRIDGE_PASSWORD`), then signs in with it.
+- neolink's own RTSP server is not used: bind it to the loopback (`"bind": "127.0.0.1"`, with `"web_bind":
+  "0.0.0.0"` for its web port) and leave its RTSP `users` out, so there is no second password to keep in step.
+
 ## Web page
 
-`/` after a login form (a session cookie). The camera list, then one camera: its events newest first, grouped by
-day, one row each with its photo; a click plays the clip in place. French only.
+`/` after a login form (a session cookie). The camera list, then one camera: a "Voir en direct" button (the live
+view, see above) and its events newest first, grouped by day, one row each with its photo; a click plays the clip in
+place. French only.
 
 For access from outside, put it behind the Cloudflare tunnel (`http://reolink-bridge:8686` on the `tunnel` network)
-with Cloudflare Access in front: the login stays the second lock.
+with Cloudflare Access in front: the login stays the second lock. Websockets and streamed responses pass through the
+tunnel as they are.
 
-## API (Homey)
+## API
 
-Every route except `/health` and the login needs a login: HTTP Basic with a user of `htpasswd`, or the session cookie.
+For the Homey app and the mobile app. Every route except `/health` and the login needs a login: **HTTP Basic** with
+the bridge's login (or a user of `htpasswd`), or the session cookie of the web page. JSON in UTF-8, paths relative
+to the bridge's root. A
+client behind Cloudflare Access also sends its service token headers (`CF-Access-Client-Id`, `CF-Access-Client-Secret`):
+Cloudflare checks them, the bridge never sees a difference.
 
 | Route | |
 |---|---|
 | `GET /health` | `{ ok, version, cameras }`, no login |
-| `GET /api/cameras` | `{ cameras: [{ id, events, latest, rtsp }] }` |
-| `GET /api/cameras/<id>/events?limit=50&before=<ms>` | `{ camera, events: [...] }`, newest first |
-| `GET /media/<path>` | a photo or clip, with byte ranges |
+| `GET /api/cameras` | `{ cameras: [camera] }` |
+| `GET /api/cameras/<id>/events?limit=50&before=<ms>` | `{ camera, events: [event] }`, newest first |
+| `GET /media/<path>` | a photo (`image/jpeg`) or clip (`video/mp4`), with byte ranges (`Range`, 206) |
+| `GET /api/cameras/<id>/live.mp4?stream=main\|sub` | the live view as one progressive fragmented MP4 |
+| `WS /api/live?camera=<id>&stream=main\|sub` | the live view as neolink sends it (for MSE in a browser) |
 | `GET /api/log?limit=200` | the bridge's own log |
 | `WS /api/events` | `hello`, then `event` messages |
 
-An **event** is `{ id, camera, time, photo, video, videoSize }`: `time` is in ms, `photo` and `video` are
-`/media/...` paths, `video` is `null` until the clip has arrived. The websocket sends:
+A **camera**:
 
 ```
-{ "type": "hello", "version": "0.1.0", "cameras": [...] }
+{ "id": "Garden", "name": "Garden", "events": 42,
+  "latest": event | null, "snapshot": "/media/.../x.jpg" | null,
+  "live": true,                       // a live view is configured (NEOLINK_URL)
+  "online": true, "asleep": true,     // neolink's view, null when neolink is off or does not know the camera
+  "battery": 87, "charging": false }  // percent; null when unknown
+```
+
+An **event** (one detection: a photo, then its clip):
+
+```
+{ "id": "Garden/20261219073215", "camera": "Garden",
+  "time": 1797702735000,              // ms since epoch: when the file reached the disk
+  "photo": "/media/Garden/2026/12/19/Garden Cam_00_20261219073215.jpg" | null,
+  "video": "/media/Garden/2026/12/19/Garden Cam_00_20261219073212.mp4" | null,   // null until it arrives
+  "videoSize": 1236992 }
+```
+
+The clips are the camera's own MP4 (H.264 on the cameras seen so far, a few MB): play `video` directly, a player
+that sends `Range` can seek. Pagination: pass the oldest `time` you have as `before`.
+
+**Live view.** `stream` is `main` (full resolution, the default) or `sub` (lower resolution). Opening it wakes a
+sleeping battery camera, which takes a few seconds; there is nothing to stop: closing the connection ends it, and the
+camera goes back to sleep on its own.
+
+- `GET /api/cameras/<id>/live.mp4`: `200 video/mp4`, streamed (chunked) for as long as the client reads: the init
+  segment, then fragments, as produced by neolink (no re-encoding). Header `X-Video-Codec` gives the codec string
+  (`avc1...` or `hvc1...`). Plays in ExoPlayer, VLC, or a `<video>` element. If the camera does not wake within
+  25 s: `503 { "error": "..." }` and no video. Unknown camera: `404`. neolink unreachable: `502`.
+- `WS /api/live`: a JSON text message `{ "type": "init", "mime": "video/mp4; codecs=\"...\"", "codec", "width",
+  "height", "audio" }`, then binary messages: the init segment, then fragments (feed them to a `SourceBuffer` with
+  that `mime`). Closed with code `4000`-`4002` and a reason when the camera does not wake or neolink fails.
+
+Errors are `{ "error": "<message>" }` with `401` (no or wrong login), `404` (unknown), `502`/`503` (live view
+unavailable).
+
+**Event websocket** (`/api/events`, used by Homey):
+
+```
+{ "type": "hello", "version": "0.1.0", "cameras": [camera] }
 { "type": "event", "phase": "photo", "camera": "<id>", "event": {...} }   // the photo landed, the clip is coming
 { "type": "event", "phase": "clip",  "camera": "<id>", "event": {...} }   // the clip landed (same event id)
 ```
 
 A file is announced only once it has stopped growing, and nothing already on the disk at start-up is announced.
 
-`rtsp` is `RTSP_URL_TEMPLATE` with `{camera}` replaced, for the live stream (a neolink.net server wakes a
-battery camera when someone watches it).
-
 ## Settings
 
 | Variable | Default | |
 |---|---|---|
 | `CAMERAS_DIR` | `/cameras` | the root the cameras upload under |
-| `HTPASSWD_FILE` | `/auth/htpasswd` | bcrypt (`-B`) or `{SHA}` hashes |
+| `HTPASSWD_FILE` | `/auth/htpasswd` | optional extra users: bcrypt (`-B`) or `{SHA}` hashes |
 | `HTTP_PORT` | `8686` | |
-| `RTSP_URL_TEMPLATE` | none | e.g. `rtsp://host:8654/{camera}/mainStream` |
-| `NEOLINK_URL` | none | neolink's web port by the host's LAN IP, e.g. `http://192.168.1.10:8655`. Enables the live view on the web page: the bridge relays neolink's fragmented-MP4 websocket (`/api/live?camera=<id>&stream=main\|sub`) behind its own login. Keep neolink's port 8655 LAN-only (it has its own, separate accounts). |
+| `NEOLINK_URL` | none | e.g. `http://192.168.1.10:8655`; no live view without it |
+| `BRIDGE_USERNAME` / `BRIDGE_PASSWORD` | none | the login of the page and API, and neolink's admin account |
 | `LOG_LEVEL` | `info` | `debug` for more |
 
 ## Develop

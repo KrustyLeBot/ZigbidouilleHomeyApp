@@ -86,18 +86,6 @@ function request(homey, path) {
   });
 }
 
-// A bridge (or live stream) address with the bridge login embedded, for the
-// players Homey runs itself: they cannot send an Authorization header. The
-// RTSP live stream (neolink, in the bridge's compose) uses the same login.
-function authUrl(homey, target) {
-  const cfg = config(homey);
-  if (!cfg) throw new Error(homey.__('reolink.not_configured'));
-  const url = new URL(target, `${cfg.url}/`);
-  url.username = cfg.username;
-  url.password = cfg.password;
-  return url.toString();
-}
-
 // Streams a bridge file (a photo, given as the "/media/..." path of an event)
 // into `stream`. Used by Homey images, which pull their bytes lazily and so
 // need the login on every fetch.
@@ -274,7 +262,6 @@ function reconnect() {
 module.exports = {
   request,
   download,
-  authUrl,
   subscribe,
   unsubscribe,
   reconnect,

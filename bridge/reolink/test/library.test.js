@@ -18,7 +18,7 @@ function put(root, rel, content = 'x', mtime = new Date()) {
   fs.utimesSync(file, mtime, mtime);
 }
 
-const name = (stamp, ext) => `Camera Piscine_00_${stamp}.${ext}`;
+const name = (stamp, ext) => `Garden Cam_00_${stamp}.${ext}`;
 
 test('pairs a photo with its clip and lists newest first', () => {
   const root = tmpRoot();
@@ -127,11 +127,11 @@ test('pagination: before and limit', () => {
 
 test('finds files in a year/month/day nesting', () => {
   const root = tmpRoot();
-  put(root, `CameraPiscine/2026/12/19/${name('20261219073212', 'mp4')}`, 'video');
-  put(root, `CameraPiscine/2026/12/19/${name('20261219073215', 'jpg')}`, 'photo');
+  put(root, `Garden/2026/12/19/${name('20261219073212', 'mp4')}`, 'video');
+  put(root, `Garden/2026/12/19/${name('20261219073215', 'jpg')}`, 'photo');
   const lib = new Library({ root, settleMs: 0 });
   lib.poll(true);
-  const events = lib.list('CameraPiscine');
+  const events = lib.list('Garden');
   assert.equal(events.length, 1);
   assert.match(events[0].video, /073212\.mp4$/);
 });

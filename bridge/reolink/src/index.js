@@ -6,7 +6,10 @@
 //                         |
 //                   [library: pairs photo + clip, announces new ones]
 //                         |
-//             web page (timeline)  +  API / websocket for Homey
+//             web page (timeline)  +  API / websocket for Homey and apps
+//
+// Live view: neolink (a sibling container, NEOLINK_URL) speaks the cameras'
+// protocol; the bridge relays its stream behind its own login (src/neolink.js).
 //
 // The FTP server is a separate container (docker-compose.yml): this one only
 // reads the folders, so it can run read-only and with the folders mounted :ro.
@@ -16,25 +19,35 @@ const log = require('./log');
 const { Library } = require('./library');
 const { Htpasswd } = require('./htpasswd');
 const { startApi } = require('./api');
+const { Neolink } = require('./neolink');
 const { version } = require('../package.json');
 
 const config = {
   httpPort: Number(process.env.HTTP_PORT) || 8686,
   camerasDir: process.env.CAMERAS_DIR || '/cameras',
   htpasswdFile: process.env.HTPASSWD_FILE || '/auth/htpasswd',
-  // Where a camera's live stream is, so Homey can offer it ({camera} = the folder name).
-  rtspTemplate: (process.env.RTSP_URL_TEMPLATE || '').trim() || null,
   neolinkUrl: (process.env.NEOLINK_URL || '').trim().replace(/\/+$/, '') || null,
+  // The one login: the web page, the API (Homey, mobile app) and neolink's
+  // admin account all use it. auth/htpasswd can add more users to the bridge.
+  username: (process.env.BRIDGE_USERNAME || '').trim() || null,
+  password: process.env.BRIDGE_PASSWORD || null,
 };
 
 async function main() {
-  const htpasswd = new Htpasswd(config.htpasswdFile);
+  const htpasswd = new Htpasswd(config.htpasswdFile, { user: config.username, password: config.password });
   if (!htpasswd.hasUsers()) {
-    log.error('bridge', `no user in ${config.htpasswdFile}: every request will be refused until one is added`);
+    log.error('bridge', `no login: set BRIDGE_USERNAME / BRIDGE_PASSWORD (or users in ${config.htpasswdFile}), every request is refused until then`);
   }
   const library = new Library({ root: config.camerasDir });
   library.start();
-  const api = await startApi({ port: config.httpPort, htpasswd, library, version, rtspTemplate: config.rtspTemplate, neolinkUrl: config.neolinkUrl });
+  const neolink = config.neolinkUrl
+    ? new Neolink({ url: config.neolinkUrl, username: config.username, password: config.password })
+    : null;
+  if (neolink && !(config.username && config.password)) {
+    log.warn('bridge', 'BRIDGE_USERNAME / BRIDGE_PASSWORD not set: neolink\'s web API stays open to the LAN');
+  }
+  if (neolink) neolink.status().catch(() => {}); // early sign-in, creates neolink's admin if needed
+  const api = await startApi({ port: config.httpPort, htpasswd, library, version, neolink });
 
   log.info('bridge', `reolink-bridge ${version} up, reading ${path.resolve(config.camerasDir)}`);
 
