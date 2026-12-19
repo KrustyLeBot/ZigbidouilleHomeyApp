@@ -46,7 +46,9 @@ class ReolinkCameraDevice extends Homey.Device {
   // Both views are asked for their address each time they are opened: the last
   // clip changes, and the login can change in the app settings.
   async setupVideos() {
-    const live = await this.homey.videos.createVideoRTSP();
+    // disableWebRTCProxy: without it Homey seemed to list every view twice, a
+    // plain one and a proxied one that did not play (to confirm on the app).
+    const live = await this.homey.videos.createVideoRTSP({ disableWebRTCProxy: true });
     live.registerVideoUrlListener(async () => {
       const camera = await this.fetchCamera();
       if (!camera || !camera.rtsp) throw new Error(this.homey.__('reolink.no_live'));
@@ -56,7 +58,7 @@ class ReolinkCameraDevice extends Homey.Device {
 
     // An MP4 over HTTP, not a stream: whether Homey's player accepts it is
     // untested, the bridge's web page is the fallback to watch a clip.
-    const clip = await this.homey.videos.createVideoRTSP();
+    const clip = await this.homey.videos.createVideoRTSP({ disableWebRTCProxy: true });
     clip.registerVideoUrlListener(async () => {
       const camera = await this.fetchCamera();
       if (!camera || !camera.latest || !camera.latest.video) throw new Error(this.homey.__('reolink.no_clip'));
