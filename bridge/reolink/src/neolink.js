@@ -122,17 +122,31 @@ class Neolink {
   // opens: neolink may send its first message in the same packet as the
   // handshake, which a listener added after 'open' would miss. Rejects if
   // neolink cannot be reached or refuses (404: no such camera in its config).
-  async openStream(camera, stream, onMessage) {
+  openStream(camera, stream, onMessage) {
+    return this.openSocket('/api/stream', { path: `/${camera}/${stream}` }, camera, onMessage);
+  }
+
+  // Opens neolink's two-way talk websocket (microphone -> camera speaker). The
+  // caller sends {"sampleRate": n} first, then 16-bit LE mono PCM. neolink
+  // answers 403 while talk is off in its config ("ui": {"talk": true}).
+  openTalk(camera, onMessage) {
+    return this.openSocket('/api/talk', { camera }, camera, onMessage);
+  }
+
+  async openSocket(path, params, camera, onMessage) {
     const attempt = async (force) => {
       const token = await this.session(force);
-      const query = `path=${encodeURIComponent(`/${camera}/${stream}`)}${token ? `&token=${encodeURIComponent(token)}` : ''}`;
-      const ws = new WebSocket(`${this.url.replace(/^http/i, 'ws')}/api/stream?${query}`, { handshakeTimeout: REQUEST_TIMEOUT });
-      ws.on('message', onMessage);
+      const query = new URLSearchParams(params);
+      if (token) query.set('token', token);
+      const ws = new WebSocket(`${this.url.replace(/^http/i, 'ws')}${path}?${query}`, { handshakeTimeout: REQUEST_TIMEOUT });
+      if (onMessage) ws.on('message', onMessage);
       return new Promise((resolve, reject) => {
         ws.once('open', () => resolve(ws));
         ws.once('unexpected-response', (req, res) => {
           ws.terminate();
-          const err = new Error(res.statusCode === 404 ? `neolink knows no camera "${camera}" (its config.json name must match the folder)` : `neolink answered HTTP ${res.statusCode}`);
+          const err = new Error(res.statusCode === 404 ? `neolink knows no camera "${camera}" (its config.json name must match the folder)`
+            : res.statusCode === 403 && path === '/api/talk' ? 'two-way talk is off in neolink (config.json: "ui": {"talk": true})'
+            : `neolink answered HTTP ${res.statusCode}`);
           err.status = res.statusCode;
           reject(err);
         });
