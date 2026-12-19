@@ -1,7 +1,9 @@
 'use strict';
 
-// Basic-auth check against an Apache-style htpasswd file (auth/htpasswd next
-// to the compose file, mounted read-only).
+// Basic-auth check: the bridge's own login (BRIDGE_USERNAME / BRIDGE_PASSWORD
+// in .env, the single place it is set: the bridge also uses it as neolink's
+// admin account, which needs the password itself), plus, optionally, more
+// users in an Apache-style htpasswd file (auth/htpasswd, mounted read-only).
 //
 // Supported hashes: bcrypt ($2y$ / $2a$ / $2b$, what `htpasswd -B` writes) and
 // {SHA}. MD5-crypt ($apr1$, plain `htpasswd` without -B) is refused with a
@@ -19,8 +21,9 @@ const log = require('./log');
 const CACHE_MS = 10 * 60 * 1000;
 
 class Htpasswd {
-  constructor(file) {
+  constructor(file, main = null) {
     this.file = file;
+    this.main = main && main.user && main.password ? main : null;
     this.mtimeMs = -1;
     this.users = new Map();
     this.cache = new Map();
@@ -32,7 +35,8 @@ class Htpasswd {
     try {
       stat = fs.statSync(this.file);
     } catch (err) {
-      if (this.mtimeMs !== 0) log.error('auth', `cannot read ${this.file}: ${err.message}, every login will be refused`);
+      // Optional when the main login is set in the environment.
+      if (this.mtimeMs !== 0 && !this.main) log.error('auth', `cannot read ${this.file}: ${err.message}, every login will be refused`);
       this.mtimeMs = 0;
       this.users.clear();
       return;
@@ -53,10 +57,15 @@ class Htpasswd {
 
   hasUsers() {
     this.reload();
-    return this.users.size > 0;
+    return Boolean(this.main) || this.users.size > 0;
   }
 
   verify(user, password) {
+    if (this.main && user === this.main.user && typeof password === 'string') {
+      const a = crypto.createHash('sha256').update(password).digest();
+      const b = crypto.createHash('sha256').update(this.main.password).digest();
+      if (crypto.timingSafeEqual(a, b)) return true;
+    }
     this.reload();
     const hash = this.users.get(user);
     if (!hash || typeof password !== 'string') return false;

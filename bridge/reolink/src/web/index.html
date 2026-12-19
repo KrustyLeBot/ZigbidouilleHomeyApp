@@ -191,7 +191,7 @@ function startLive(cameraId, quality, stage, status) {
   const video = el('video', { controls: '', autoplay: '', muted: '', playsinline: '' });
   video.muted = true;
   stage.append(video);
-  status.textContent = 'Connexion à la caméra…';
+  status.textContent = 'Réveil de la caméra…';
 
   const MS = window.ManagedMediaSource || window.MediaSource;
   if (!MS) { status.textContent = 'Ce navigateur ne sait pas lire le direct.'; return; }
@@ -257,7 +257,13 @@ function startLive(cameraId, quality, stage, status) {
     queue.push(e.data);
     pump();
   });
-  ws.addEventListener('close', () => { if (!gotMedia && live && live.ws === ws) status.textContent = 'Flux indisponible : la caméra ne répond pas.'; });
+  ws.addEventListener('close', (e) => {
+    if (!live || live.ws !== ws) return;
+    if (gotMedia) { status.textContent = 'Direct terminé.'; return; }
+    status.textContent = /not ready/i.test(e.reason || '')
+      ? 'La caméra ne s’est pas réveillée à temps : réessaie.'
+      : 'Direct indisponible' + (e.reason ? ' : ' + e.reason : '.');
+  });
 
   live = {
     ws,

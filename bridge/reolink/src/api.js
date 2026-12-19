@@ -77,7 +77,7 @@ function clientAddress(req) {
 
 const mediaUrl = (rel) => `/media/${rel.split('/').map(encodeURIComponent).join('/')}`;
 
-function startApi({ port, htpasswd, library, version, rtspTemplate, neolinkUrl }) {
+function startApi({ port, htpasswd, library, version, neolink = null, liveWaitMs = 25000 }) {
   const sessions = new Sessions();
   const authenticate = (req) => htpasswd.checkHeader(req.headers.authorization) || sessions.user(req);
 
@@ -89,13 +89,21 @@ function startApi({ port, htpasswd, library, version, rtspTemplate, neolinkUrl }
     video: e.video ? mediaUrl(e.video) : null,
     videoSize: e.videoSize,
   });
-  const cameraJson = (c) => ({
+  // `state` is neolink's view of the camera (online, asleep, battery), when
+  // neolink runs and knows it under the same name as the camera's folder.
+  const cameraJson = (c, state) => ({
     id: c.id,
+    name: c.id,
     events: c.events,
     latest: c.latest ? eventJson(c.latest) : null,
-    rtsp: rtspTemplate ? rtspTemplate.replace(/\{camera\}/g, encodeURIComponent(c.id)) : null,
-    live: Boolean(neolinkUrl),
+    snapshot: c.latest && c.latest.photo ? mediaUrl(c.latest.photo) : null,
+    live: Boolean(neolink),
+    online: state ? state.online : null,
+    asleep: state ? state.asleep : null,
+    battery: state ? state.battery : null,
+    charging: state ? state.charging : null,
   });
+  const cameraStates = async () => (neolink ? neolink.status() : new Map());
 
   // GET /media/<relative path>, with Range support: a browser must be able to
   // seek in a clip, and iOS refuses to play a video that cannot be ranged.
@@ -188,7 +196,13 @@ function startApi({ port, htpasswd, library, version, rtspTemplate, neolinkUrl }
     }
     if (req.method !== 'GET') return send(res, 404, { error: 'not found' });
 
-    if (url.pathname === '/api/cameras') return send(res, 200, { cameras: library.cameras().map(cameraJson) });
+    if (url.pathname === '/api/cameras') {
+      return cameraStates().then((states) => send(res, 200, {
+        cameras: library.cameras().map((c) => cameraJson(c, states.get(c.id))),
+      }));
+    }
+    const liveMp4 = /^\/api\/cameras\/([^/]+)\/live\.mp4$/.exec(url.pathname);
+    if (liveMp4) return liveHttp(req, res, decodeURIComponent(liveMp4[1]), url.searchParams.get('stream'));
     const events = /^\/api\/cameras\/([^/]+)\/events$/.exec(url.pathname);
     if (events) {
       const id = decodeURIComponent(events[1]);
@@ -196,7 +210,10 @@ function startApi({ port, htpasswd, library, version, rtspTemplate, neolinkUrl }
       if (!camera) return send(res, 404, { error: `unknown camera ${id}` });
       const before = Number(url.searchParams.get('before')) || Infinity;
       const limit = Number(url.searchParams.get('limit')) || 50;
-      return send(res, 200, { camera: cameraJson(camera), events: library.list(id, { before, limit }).map(eventJson) });
+      return cameraStates().then((states) => send(res, 200, {
+        camera: cameraJson(camera, states.get(id)),
+        events: library.list(id, { before, limit }).map(eventJson),
+      }));
     }
     if (url.pathname === '/api/log') {
       return send(res, 200, { entries: log.list(Number(url.searchParams.get('limit')) || 200) });
@@ -204,48 +221,114 @@ function startApi({ port, htpasswd, library, version, rtspTemplate, neolinkUrl }
     return send(res, 404, { error: 'not found' });
   });
 
-  // --- websocket: /api/live?camera=<id>&stream=main|sub ---
-  // The live view for the web page. The bridge does not touch the camera:
-  // neolink (a sibling container) speaks the camera's protocol and serves the
-  // stream as fragmented MP4 over a websocket (a JSON "meta" message, then the
-  // binary fragments), which a browser plays with Media Source Extensions.
-  // This only puts the bridge's login in front of it, so neolink's own port
-  // never has to be reachable from outside.
+  // --- live view -------------------------------------------------------------
+  // The bridge does not speak the cameras' protocol: neolink (a sibling
+  // container) does, wakes a sleeping battery camera, and serves the stream as
+  // fragmented MP4 over a websocket: one JSON text message
+  // {"type":"init","mime":"video/mp4; codecs=...","codec","width","height"},
+  // then the init segment, then fragments. The bridge relays it behind its own
+  // login, in two forms:
+  //   WS  /api/live?camera=<id>&stream=main|sub   as is, for the web page (MSE)
+  //   GET /api/cameras/<id>/live.mp4?stream=...   the binary part only, as one
+  //       progressive fMP4 HTTP response, for a native player (ExoPlayer, VLC)
   const liveSockets = new Set();
   const liveServer = new WebSocketServer({ noServer: true });
+  const streamName = (q) => (q === 'sub' ? 'subStream' : 'mainStream');
+
   const liveProxy = (req, socket, head, url, user) => {
     const camera = url.searchParams.get('camera') || '';
-    const stream = url.searchParams.get('stream') === 'sub' ? 'subStream' : 'mainStream';
     // The id must be a camera the bridge knows: it ends up in the upstream URL.
-    if (!neolinkUrl || !library.camera(camera)) {
+    if (!neolink || !library.camera(camera)) {
       socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
       socket.destroy();
       return;
     }
+    const stream = streamName(url.searchParams.get('stream'));
     liveServer.handleUpgrade(req, socket, head, (client) => {
-      const target = `${neolinkUrl.replace(/^http/i, 'ws')}/api/stream?path=${encodeURIComponent(`/${camera}/${stream}`)}`;
-      log.info('api', `live view of ${camera}/${stream} opened by ${user}`);
-      const upstream = new WebSocket(target, { handshakeTimeout: 10000 });
+      log.info('live', `${camera}/${stream} opened by ${user} (web)`);
       liveSockets.add(client);
-      const end = () => {
+      let upstream = null;
+      let closed = false;
+      const end = (code, reason) => {
+        if (closed) return;
+        closed = true;
         liveSockets.delete(client);
-        client.terminate();
-        upstream.terminate();
+        if (upstream) upstream.terminate();
+        // 4xxx codes are ours to define: the page shows the reason
+        if (client.readyState === 1) client.close(code || 1000, (reason || '').slice(0, 120));
+        else client.terminate();
       };
-      upstream.on('message', (data, isBinary) => {
-        if (client.readyState === 1) client.send(data, { binary: isBinary });
-      });
-      upstream.on('error', (err) => {
-        log.warn('api', `live view of ${camera}: ${err.message}`);
-        end();
-      });
-      upstream.on('close', end);
       client.on('close', () => {
-        log.info('api', `live view of ${camera} closed`);
+        log.info('live', `${camera}/${stream} closed (web)`);
         end();
       });
-      client.on('error', end);
+      client.on('error', () => end());
+      const relay = (data, isBinary) => {
+        if (client.readyState === 1) client.send(data, { binary: isBinary });
+      };
+      neolink.openStream(camera, stream, relay).then((ws) => {
+        if (closed) { ws.terminate(); return; }
+        upstream = ws;
+        // neolink closes with a reason ("stream not ready": the camera did not wake)
+        ws.on('close', (code, reason) => end(4000, reason.toString() || 'stream ended'));
+        ws.on('error', (err) => end(4001, err.message));
+      }, (err) => {
+        log.warn('live', `${camera}: ${err.message}`);
+        end(4002, err.message);
+      });
     });
+  };
+
+  const liveHttp = (req, res, camera, quality) => {
+    if (!neolink) return send(res, 404, { error: 'live view not configured (NEOLINK_URL)' });
+    if (!library.camera(camera)) return send(res, 404, { error: `unknown camera ${camera}` });
+    const stream = streamName(quality);
+    log.info('live', `${camera}/${stream} opened (http)`);
+    let upstream = null;
+    let started = false;
+    let done = false;
+    const finish = (status, message) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      if (upstream) upstream.terminate();
+      if (!started) send(res, status || 503, { error: message || 'la caméra ne répond pas' });
+      else res.end();
+      log.info('live', `${camera}/${stream} closed (http)`);
+    };
+    // A camera that does not wake in time: 503, before any byte of video.
+    const timer = setTimeout(() => finish(503, 'la caméra ne s’est pas réveillée à temps'), liveWaitMs);
+    // res, not req: a GET's request side closes as soon as it is read
+    res.on('close', () => finish());
+    let codec = null;
+    const relay = (data, isBinary) => {
+      if (done) return;
+      if (!isBinary) {
+        try { codec = JSON.parse(data.toString()).codec || null; } catch (err) { /* not JSON: ignore */ }
+        return;
+      }
+      if (!started) {
+        started = true;
+        clearTimeout(timer);
+        res.writeHead(200, {
+          'Content-Type': 'video/mp4',
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+          ...(codec ? { 'X-Video-Codec': codec } : {}),
+        });
+      }
+      res.write(data);
+    };
+    neolink.openStream(camera, stream, relay).then((ws) => {
+      if (done) { ws.terminate(); return; }
+      upstream = ws;
+      ws.on('close', (code, reason) => finish(503, reason.toString() || 'la caméra ne répond pas'));
+      ws.on('error', (err) => finish(502, err.message));
+    }, (err) => {
+      log.warn('live', `${camera}: ${err.message}`);
+      finish(502, err.message);
+    });
+    return undefined;
   };
 
   // --- websocket: /api/events ---
@@ -270,7 +353,7 @@ function startApi({ port, htpasswd, library, version, rtspTemplate, neolinkUrl }
       });
       log.info('api', `event stream opened by ${user} (${req.socket.remoteAddress})`);
       ws.on('close', () => log.info('api', `event stream closed by ${user}`));
-      ws.send(JSON.stringify({ type: 'hello', version, cameras: library.cameras().map(cameraJson) }));
+      ws.send(JSON.stringify({ type: 'hello', version, cameras: library.cameras().map((c) => cameraJson(c)) }));
     });
   });
 

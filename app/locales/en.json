@@ -115,11 +115,6 @@
     "bad_login": "The bridge refused the username or password (Settings > Reolink).",
     "bridge_unreachable": "Reolink bridge unreachable",
     "no_camera": "The bridge knows no camera yet. Set the camera's FTP upload to the bridge's FTP server (see bridge/reolink/README.md), then trigger a detection.",
-    "live": "Live",
-    "last_clip": "Last clip",
-    "no_live": "No live address: the bridge has no RTSP_URL_TEMPLATE set, or its live stream (neolink) is not running.",
-    "no_clip": "No clip received yet.",
-    "latest_photo": "Latest photo",
     "locale": "en-GB",
     "motion_message": "Motion: __camera__ at __time__"
   },

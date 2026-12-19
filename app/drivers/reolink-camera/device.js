@@ -6,11 +6,9 @@
 //   - the "Motion detected" flow trigger, carrying the PHOTO as an image token
 //     (Homey's own "send a push notification with an image" card takes it, so
 //     notifications stay entirely in the user's flows);
-//   - alarm_motion, on for a short while;
-//   - the tile's camera image: the latest photo.
-//   - two views on the camera tile: "Live" (the RTSP stream the bridge's neolink
-//     republishes; opening it wakes a sleeping camera) and "Last clip".
-// Only the live view talks to the camera, and only when someone opens it.
+//   - alarm_motion, on for a short while.
+// Nothing here talks to the camera: the live view and the clip history are on
+// the bridge's web page and in the mobile app, not on the Homey tile.
 
 const Homey = require('homey');
 const errlog = require('../../lib/errlog');
@@ -34,37 +32,6 @@ class ReolinkCameraDevice extends Homey.Device {
       await this.setUnavailable(this.homey.__('reolink.not_configured')).catch(() => {});
     }
     bridge.subscribe(this.homey, this.cameraId, this.handler);
-    await this.setupVideos().catch((err) => errlog.add(`${this.getName()}: videos`, err));
-  }
-
-  // The camera as the bridge describes it right now (latest event, live URL).
-  async fetchCamera() {
-    const { cameras } = await bridge.request(this.homey, '/api/cameras');
-    return cameras.find((c) => c.id === this.cameraId) || null;
-  }
-
-  // Both views are asked for their address each time they are opened: the last
-  // clip changes, and the login can change in the app settings.
-  async setupVideos() {
-    // disableWebRTCProxy: without it Homey seemed to list every view twice, a
-    // plain one and a proxied one that did not play (to confirm on the app).
-    const live = await this.homey.videos.createVideoRTSP({ disableWebRTCProxy: true });
-    live.registerVideoUrlListener(async () => {
-      const camera = await this.fetchCamera();
-      if (!camera || !camera.rtsp) throw new Error(this.homey.__('reolink.no_live'));
-      return { url: bridge.authUrl(this.homey, camera.rtsp) };
-    });
-    await this.setCameraVideo('live', this.homey.__('reolink.live'), live);
-
-    // An MP4 over HTTP, not a stream: whether Homey's player accepts it is
-    // untested, the bridge's web page is the fallback to watch a clip.
-    const clip = await this.homey.videos.createVideoRTSP({ disableWebRTCProxy: true });
-    clip.registerVideoUrlListener(async () => {
-      const camera = await this.fetchCamera();
-      if (!camera || !camera.latest || !camera.latest.video) throw new Error(this.homey.__('reolink.no_clip'));
-      return { url: bridge.authUrl(this.homey, camera.latest.video) };
-    });
-    await this.setCameraVideo('clip', this.homey.__('reolink.last_clip'), clip);
   }
 
   async onBridge(message) {
@@ -75,11 +42,7 @@ class ReolinkCameraDevice extends Homey.Device {
     }
     if (!this.getAvailable()) await this.setAvailable().catch(() => {});
 
-    if (message.type === 'camera') {
-      // What the bridge already holds: show its latest photo, fire nothing.
-      if (message.camera.latest && message.camera.latest.photo) await this.showPhoto(message.camera.latest);
-      return;
-    }
+    if (message.type === 'camera') return; // what the bridge already holds: nothing to fire
     // The bridge announces an event twice: when its photo lands, then when its
     // clip does. Only the photo is a "motion" (it comes first); a clip with no
     // photo before it is a camera set up without images, so it counts instead.
@@ -99,17 +62,6 @@ class ReolinkCameraDevice extends Homey.Device {
     return image;
   }
 
-  async showPhoto(event) {
-    const image = await this.makeImage(event);
-    await this.setPoster(image);
-  }
-
-  // The latest photo is the background of both views until their video plays.
-  async setPoster(image) {
-    await this.setCameraImage('live', this.homey.__('reolink.live'), image);
-    await this.setCameraImage('clip', this.homey.__('reolink.last_clip'), image);
-  }
-
   async motion(event) {
     this.lastEventId = event.id;
     const when = new Date(event.time).toLocaleTimeString(this.homey.__('reolink.locale'), {
@@ -123,9 +75,7 @@ class ReolinkCameraDevice extends Homey.Device {
       message: this.homey.__('reolink.motion_message', { camera: this.getName(), time: when }),
     };
     if (event.photo) {
-      const image = await this.makeImage(event);
-      tokens.image = image;
-      await this.setPoster(image).catch(() => {});
+      tokens.image = await this.makeImage(event);
     }
 
     await this.setCapabilityValue('alarm_motion', true).catch(() => {});
