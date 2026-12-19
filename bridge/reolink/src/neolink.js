@@ -21,6 +21,16 @@ const log = require('./log');
 const REQUEST_TIMEOUT = 8000;
 const STATUS_TTL = 15000;
 
+// How a camera's light is switched, as neolink's own Home Assistant bridge does
+// it: a floodlight, or a spotlight without a white-LED HTTP API (the Solar
+// Floodlight Cam reports spotlight=true, whiteLed=false), goes through the LED
+// state's lightState over the camera protocol; a white LED through its HTTP API.
+function lightOf(f) {
+  if (f.whiteLed) return 'whiteled';
+  if (f.floodlight || f.spotlight) return 'floodlight';
+  return null;
+}
+
 class Neolink {
   constructor({ url, username, password, fetchImpl = fetch }) {
     this.url = url.replace(/\/+$/, '');
@@ -108,7 +118,7 @@ class Neolink {
     if (caps.status !== 200 || !caps.data) throw new Error(`neolink capabilities: ${(caps.data && caps.data.error) || `HTTP ${caps.status}`}`);
     if (caps.data.online === false) return { online: false, ptz: false, light: null, talk: false, doorbell: false, presets: [], patrols: [], guard: null };
     const f = caps.data.features || {};
-    const lightKind = f.floodlight ? 'floodlight' : f.whiteLed || f.spotlight ? 'whiteled' : null;
+    const lightKind = lightOf(f);
     const quiet = (promise) => promise.then((r) => (r.status === 200 ? r.data : null), () => null);
     const [presets, extras, light] = await Promise.all([
       f.ptz ? quiet(this.request('GET', `${base}/ptzpreset`)) : null,
@@ -143,9 +153,9 @@ class Neolink {
       case 'light': {
         // the floodlight is switched through the LED state; a white LED has its own call
         const caps = await this.request('GET', `${base}/capabilities`);
-        const f = (caps.data && caps.data.features) || {};
-        if (f.floodlight) return this.request('POST', `${base}/led`, { lightState: body.on ? 'open' : 'close' });
-        if (f.whiteLed || f.spotlight) return this.request('POST', `${base}/whiteled`, { on: body.on });
+        const kind = lightOf((caps.data && caps.data.features) || {});
+        if (kind === 'floodlight') return this.request('POST', `${base}/led`, { lightState: body.on ? 'open' : 'close' });
+        if (kind === 'whiteled') return this.request('POST', `${base}/whiteled`, { on: body.on });
         return { status: 404, data: { error: 'this camera has no light' } };
       }
       default: throw new Error(`unknown command ${kind}`);

@@ -149,7 +149,7 @@ async function fakeNeolink() {
         return state.admin && b.username === state.admin.username && b.password === state.admin.password ? json(200, { token: 'T' }) : json(401, { error: 'wrong' });
       }
       if (req.url.startsWith('/api/cameras/') && req.headers.authorization !== 'Bearer T') return json(401, { error: 'auth' });
-      if (req.url === '/api/cameras/floodlight/capabilities') return json(200, { online: true, features: { ptz: true, floodlight: true, talk: true, doorbell: false } });
+      if (req.url === '/api/cameras/floodlight/capabilities') return json(200, { online: true, features: { ptz: true, floodlight: false, spotlight: true, whiteLed: false, talk: true, doorbell: false } });
       if (req.url === '/api/cameras/sleepy/capabilities') return json(200, { online: false });
       if (req.url === '/api/cameras/floodlight/ptzpreset' && req.method === 'GET') return json(200, { presets: [{ id: 1, name: 'Gauche' }] });
       if (req.url === '/api/cameras/floodlight/extras') return json(200, { patrols: [{ id: 0, name: 'Ronde', enabled: true }], guard: { enabled: true, valid: true, timeout: 60 } });
