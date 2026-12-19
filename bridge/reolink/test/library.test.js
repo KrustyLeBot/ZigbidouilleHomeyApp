@@ -124,3 +124,14 @@ test('pagination: before and limit', () => {
   assert.ok(next.every((e) => e.time < first[1].time));
   assert.equal(lib.list('nope'), null);
 });
+
+test('finds files in a year/month/day nesting', () => {
+  const root = tmpRoot();
+  put(root, `CameraPiscine/2026/12/19/${name('20261219073212', 'mp4')}`, 'video');
+  put(root, `CameraPiscine/2026/12/19/${name('20261219073215', 'jpg')}`, 'photo');
+  const lib = new Library({ root, settleMs: 0 });
+  lib.poll(true);
+  const events = lib.list('CameraPiscine');
+  assert.equal(events.length, 1);
+  assert.match(events[0].video, /073212\.mp4$/);
+});
