@@ -39,7 +39,7 @@ internet cut. Both Reolink and this bridge stay local.
 | FTP Server / Port | the host's LAN IP / `21` |
 | Username / Password | `FTP_USER` / `FTP_PASS` |
 | Remote Directory | **the camera's name** (a folder name: it becomes the camera's id) |
-| Subfolder generation rule | `YYYY-MM-DD` |
+| Subfolder generation rule | `YYYY-MM-DD` (the `YYYY/MM/DD` nesting some firmware produces works too) |
 | Upload | Video & Image |
 
 Also set the camera's time zone and date: its file names carry its own clock. The bridge only uses those stamps to

@@ -3,7 +3,7 @@
 // The clip library: what the cameras uploaded by FTP, read straight from the
 // disk. Nothing is imported or copied, the folders ARE the database.
 //
-//   <root>/<camera>/<YYYY-MM-DD>/<name>_<channel>_<YYYYMMDDhhmmss>.jpg|mp4
+//   <root>/<camera>/<YYYY-MM-DD or YYYY/MM/DD>/<name>_<channel>_<YYYYMMDDhhmmss>.jpg|mp4
 //
 // A camera is a folder of the root (its name is the camera's id: set the same
 // name as the FTP "remote directory" in the camera). The Reolink cameras
@@ -22,8 +22,8 @@ const EventEmitter = require('events');
 const log = require('./log');
 
 const FILE_RE = /^.*_(\d{14})\.(jpe?g|mp4)$/i;
-const DATE_DIR_RE = /^\d{4}-\d{2}-\d{2}$/;
-const MAX_DEPTH = 3; // <camera>/<date>/<file>, with one spare level
+const DATE_DIR_RE = /^(\d{4}-\d{2}-\d{2}|\d{4}|\d{2})$/; // 2026-12-19, or the 2026/12/19 nesting some firmware makes
+const MAX_DEPTH = 4; // <camera>/<date>/<file>, or <camera>/<year>/<month>/<day>/<file>
 const PAIR_BEFORE_S = 90; // the MP4's stamp is up to this long before its JPG's
 const PAIR_AFTER_S = 10; // ...or this long after
 const RECENT_DAYS = 3; // date folders older than this are only re-listed on a full scan
