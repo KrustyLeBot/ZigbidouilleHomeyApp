@@ -29,6 +29,7 @@ class Neolink {
     this.fetch = fetchImpl;
     this.token = null;
     this.statusCache = null; // { at, cameras: Map }
+    this.statusRefresh = null; // the request in flight, shared by concurrent callers
   }
 
   async call(method, path, body, withToken = true) {
@@ -87,8 +88,16 @@ class Neolink {
   // Camera name -> { online, asleep, battery }, cached a few seconds: every
   // page poll asks for it. A neolink that does not answer gives an empty map,
   // never an error: the clip history must not depend on it.
+  // Camera state for the page: never makes a page wait on neolink once a first
+  // answer is known. A stale cache is returned at once and refreshed behind.
   async status() {
-    if (this.statusCache && Date.now() - this.statusCache.at < STATUS_TTL) return this.statusCache.cameras;
+    const cache = this.statusCache;
+    if (cache && Date.now() - cache.at < STATUS_TTL) return cache.cameras;
+    if (!this.statusRefresh) this.statusRefresh = this.fetchStatus().finally(() => { this.statusRefresh = null; });
+    return cache ? cache.cameras : this.statusRefresh;
+  }
+
+  async fetchStatus() {
     const cameras = new Map();
     try {
       const list = await this.get('/api/cameras');

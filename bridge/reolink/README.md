@@ -63,8 +63,9 @@ behind its own login, so neolink is never exposed: only the bridge is.
 
 ## Web page
 
-`/` after a login form (a session cookie). The camera list, then one camera: a "Voir en direct" button (the live
-view, see above) and its events newest first, grouped by day, one row each with its photo; a click plays the clip in
+`/` after a login form (a session cookie). The camera list, then one camera: a live player on top (the latest photo
+with a play button; the camera is only contacted when play is pressed, and pausing ends the stream, see above) and
+its events newest first, grouped by day, one row each with its photo; a click plays the clip in
 place. French only.
 
 For access from outside, put it behind the Cloudflare tunnel (`http://reolink-bridge:8686` on the `tunnel` network)
