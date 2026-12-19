@@ -37,6 +37,11 @@
   .badge { font-size:11px; padding:1px 7px; border-radius:99px; border:1px solid var(--line); color:var(--muted); margin-left:6px; }
   .badge.wait { color:var(--warn); border-color:var(--warn); }
   .player { background:#000; }
+  .liveplayer { position:relative; min-height:180px; border-radius:8px; overflow:hidden; margin-top:8px; }
+  .liveplayer .blank { aspect-ratio:16/9; }
+  .liveplayer img { opacity:.75; }
+  .bigplay { position:absolute; inset:0; margin:auto; width:72px; height:72px; border-radius:50%; border:0; background:rgba(0,0,0,.55); color:#fff; font-size:30px; line-height:72px; padding:0 0 0 6px; cursor:pointer; }
+  .bigplay:hover { background:var(--accent); }
   .player video, .player img { display:block; width:100%; max-height:70vh; object-fit:contain; background:#000; }
   .more { display:block; margin:16px auto; }
   .live { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin-bottom:6px; }
@@ -124,6 +129,7 @@ async function showCamera(id, fresh) {
     const { cameras } = await api('/api/cameras');
     const me = cameras.find((c) => c.id === id);
     state.live = Boolean(me && me.live);
+    state.snapshot = (me && me.snapshot) || null;
   }
   // merge the first page: new events on top, known ones updated (a clip that just arrived)
   const known = new Map(state.events.map((e) => [e.id, e]));
@@ -131,7 +137,7 @@ async function showCamera(id, fresh) {
   state.events = [...known.values()].sort((a, b) => b.time - a.time);
   if (state.events.length < PAGE) state.done = true;
   // never rebuild the page under a clip being watched
-  if (state.openId && document.querySelector('.player video')) return;
+  if (state.openId && document.querySelector('.event .player video')) return;
   renderCamera();
 }
 
@@ -140,7 +146,7 @@ function renderCamera() {
   if (live) return;
   title.replaceChildren(el('a', { href: '#/', text: 'Caméras' }), el('span', { text: '›' }), el('span', { text: state.camera }));
   view.replaceChildren();
-  if (state.live) view.append(liveBox(state.camera));
+  if (state.live) view.append(liveBox(state.camera, state.snapshot));
   if (!state.events.length) {
     view.append(el('div', { class: 'empty', text: 'Aucun événement pour cette caméra.' }));
     return;
@@ -169,28 +175,40 @@ function stopLive() {
   live = null;
 }
 
-function liveBox(cameraId) {
+// The player is always there, showing the latest picture; the camera is only
+// contacted (and woken up) when play is pressed. Pausing ends the stream.
+function liveBox(cameraId, snapshot) {
   const box = el('div', { class: 'live' });
-  const status = el('span', { class: 'muted', text: '' });
-  const button = el('button', { type: 'button', text: 'Voir en direct' });
-  const stage = el('div', { class: 'player' });
-  stage.hidden = true;
-  button.addEventListener('click', () => {
-    if (live) { stopLive(); stage.hidden = true; stage.replaceChildren(); button.textContent = 'Voir en direct'; status.textContent = ''; return; }
-    stage.hidden = false;
-    button.textContent = 'Arrêter';
-    startLive(cameraId, 'main', stage, status);
-  });
-  box.append(el('div', { class: 'row' }, el('b', { text: 'Vue en direct' }), status, button), stage);
+  const status = el('span', { class: 'muted', text: 'Appuie sur lecture pour voir la caméra en direct.' });
+  const stage = el('div', { class: 'player liveplayer' });
+  const idle = () => {
+    const play = el('button', { type: 'button', class: 'bigplay', 'aria-label': 'Lire le direct', text: '▶' });
+    play.addEventListener('click', () => startLive(cameraId, 'main', stage, status, idle));
+    stage.replaceChildren(snapshot ? el('img', { src: snapshot, alt: '' }) : el('div', { class: 'blank' }), play);
+    status.textContent = 'Appuie sur lecture pour voir la caméra en direct.';
+  };
+  idle();
+  box.append(el('div', { class: 'row' }, el('b', { text: 'Vue en direct' }), status), stage);
   return box;
 }
 
-function startLive(cameraId, quality, stage, status) {
+function startLive(cameraId, quality, stage, status, onStop) {
   stopLive();
   stage.replaceChildren();
   const video = el('video', { controls: '', autoplay: '', muted: '', playsinline: '' });
   video.muted = true;
+  video.disableRemotePlayback = true; // required by Safari's ManagedMediaSource
   stage.append(video);
+  // a stall (gap between fragments) is not worth waiting for in a live view: go to the newest picture
+  video.addEventListener('waiting', () => {
+    if (video.buffered.length) { const end = video.buffered.end(video.buffered.length - 1); if (end - video.currentTime > 0.2) video.currentTime = end - 0.1; }
+  });
+  // the user pausing ends the stream (and lets a battery camera sleep again)
+  video.addEventListener('pause', () => {
+    if (!live || live.video !== video || live.stopping) return;
+    stopLive();
+    if (onStop) onStop();
+  });
   status.textContent = 'Réveil de la caméra…';
 
   const MS = window.ManagedMediaSource || window.MediaSource;
@@ -223,7 +241,7 @@ function startLive(cameraId, quality, stage, status) {
         // typically H.265 on the main stream: the sub stream is usually H.264
         status.textContent = 'Format non pris en charge, essai en qualité réduite…';
         ws.close();
-        startLive(cameraId, 'sub', stage, status);
+        startLive(cameraId, 'sub', stage, status, onStop);
       } else {
         status.textContent = 'Format vidéo non pris en charge par ce navigateur (' + mime + ').';
       }
@@ -240,7 +258,9 @@ function startLive(cameraId, quality, stage, status) {
           const end = video.buffered.end(video.buffered.length - 1);
           const start = video.buffered.start(0);
           if (video.currentTime - start > 30 && !buffer.updating) { try { buffer.remove(start, video.currentTime - 10); } catch (err) { /* retried next time */ } }
-          if (end - video.currentTime > 2.5) video.currentTime = end - 0.5;
+          // the stream rarely starts at 0: jump into the buffered range, then keep close to the live edge
+          if (video.currentTime < start || end - video.currentTime > 2) video.currentTime = Math.max(start, end - 0.3);
+          if (video.paused) video.play().catch(() => { /* autoplay refused: the controls are there */ });
         }
         pump();
       });
@@ -259,15 +279,21 @@ function startLive(cameraId, quality, stage, status) {
   });
   ws.addEventListener('close', (e) => {
     if (!live || live.ws !== ws) return;
-    if (gotMedia) { status.textContent = 'Direct terminé.'; return; }
-    status.textContent = /not ready/i.test(e.reason || '')
-      ? 'La caméra ne s’est pas réveillée à temps : réessaie.'
+    const message = gotMedia ? 'Direct terminé.'
+      : /not ready/i.test(e.reason || '') ? 'La caméra ne s’est pas réveillée à temps : réessaie.'
       : 'Direct indisponible' + (e.reason ? ' : ' + e.reason : '.');
+    // back to the picture and its play button, with the reason
+    stopLive();
+    if (onStop) onStop();
+    status.textContent = message;
   });
 
   live = {
     ws,
+    video,
+    stopping: false,
     stop() {
+      this.stopping = true;
       try { ws.close(); } catch (err) { /* already closed */ }
       if (video.src) URL.revokeObjectURL(video.src);
       video.removeAttribute('src');
@@ -302,7 +328,7 @@ function player(e) {
 
 function toggle(row, e) {
   const open = state.openId === e.id;
-  document.querySelectorAll('.player').forEach((p) => p.remove());
+  document.querySelectorAll('.event .player').forEach((p) => p.remove());
   state.openId = open ? null : e.id;
   if (!open) row.append(player(e));
 }
