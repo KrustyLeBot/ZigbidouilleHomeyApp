@@ -163,6 +163,9 @@ GET /api/cameras/<id>/controls
 
 Patrols themselves (which positions, how long) are set in the Reolink app: the camera stores them.
 
+The light's manual on/off goes through the camera's HTTP API: give the camera an `http_address` (its IP) in
+neolink's `config.json`. Without it, neolink can only change the light's automatic mode, which has no visible effect.
+
 Errors are `{ "error": "<message>" }` with `401` (no or wrong login), `404` (unknown), `502`/`503` (live view
 unavailable).
 
