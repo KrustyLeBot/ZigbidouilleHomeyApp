@@ -13,6 +13,7 @@ require('./lib/tuya-cluster');
 
 const errlog = require('./lib/errlog');
 const petlibroBridge = require('./lib/petlibro-bridge');
+const reolinkBridge = require('./lib/reolink-bridge');
 
 class ZigbidouilleApp extends Homey.App {
   async onInit() {
@@ -31,6 +32,7 @@ class ZigbidouilleApp extends Homey.App {
     this.registerFingerbotFlows();
     this.registerPetlibroFlows();
     this.registerPetkitFlows();
+    this.registerReolinkFlows();
   }
 
   // Petkit Pura Max 2 on our ESPHome firmware (drivers/petkit-t4). Its
@@ -51,6 +53,15 @@ class ZigbidouilleApp extends Homey.App {
       .registerRunListener(({ device }) => device.getCapabilityValue('litter_status') === 'pet_inside');
     this.homey.flow.getConditionCard('petkit_bin_full')
       .registerRunListener(({ device }) => Boolean(device.getCapabilityValue('alarm_litter_full')));
+  }
+
+  // Reolink cameras (drivers/reolink-camera). The "Motion detected" trigger
+  // fires from the device; this only reconnects the bridge's event stream when
+  // its address or login is saved in the app settings (Settings -> Reolink).
+  registerReolinkFlows() {
+    this.homey.settings.on('set', (key) => {
+      if (/^reolink_/.test(key)) reolinkBridge.reconnect();
+    });
   }
 
   // Petlibro feeders (drivers/petlibro-plaf301). Triggers fire from the device
