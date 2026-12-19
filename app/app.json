@@ -1,7 +1,7 @@
 {
   "id": "com.jerome.zigbidouille",
   "version": "1.1.0",
-  "compatibility": ">=12.3.0",
+  "compatibility": ">=12.7.0",
   "sdk": 3,
   "platforms": [
     "local"
@@ -2258,6 +2258,41 @@
           ]
         }
       ]
+    },
+    {
+      "id": "reolink-camera",
+      "name": {
+        "en": "Reolink camera (via reolink-bridge)",
+        "fr": "Caméra Reolink (via reolink-bridge)"
+      },
+      "class": "camera",
+      "connectivity": [
+        "lan"
+      ],
+      "capabilities": [
+        "alarm_motion"
+      ],
+      "platforms": [
+        "local"
+      ],
+      "pair": [
+        {
+          "id": "list_devices",
+          "template": "list_devices",
+          "navigation": {
+            "next": "add_devices"
+          }
+        },
+        {
+          "id": "add_devices",
+          "template": "add_devices"
+        }
+      ],
+      "images": {
+        "small": "/drivers/reolink-camera/assets/images/small.png",
+        "large": "/drivers/reolink-camera/assets/images/large.png",
+        "xlarge": "/drivers/reolink-camera/assets/images/xlarge.png"
+      }
     }
   ],
   "brandColor": "#00A6A6",
@@ -2297,6 +2332,14 @@
     "getPetlibroLog": {
       "method": "GET",
       "path": "/petlibro/log"
+    },
+    "testReolink": {
+      "method": "POST",
+      "path": "/reolink/test"
+    },
+    "getReolinkLog": {
+      "method": "GET",
+      "path": "/reolink/log"
     },
     "getPetlibroCapture": {
       "method": "GET",
@@ -3176,6 +3219,65 @@
   },
   "flow": {
     "triggers": [
+      {
+        "id": "reolink_motion",
+        "title": {
+          "en": "Motion detected",
+          "fr": "Mouvement détecté"
+        },
+        "titleFormatted": {
+          "en": "Motion detected",
+          "fr": "Mouvement détecté"
+        },
+        "hint": {
+          "en": "Fires when the camera uploads a photo after its motion sensor triggered. The Image token goes straight into Homey's \"Send a push notification with an image\" card.",
+          "fr": "Se déclenche quand la caméra envoie une photo après détection de mouvement. Le jeton Image se branche directement dans la carte « Envoyer une notification avec une image » de Homey."
+        },
+        "args": [
+          {
+            "name": "device",
+            "type": "device",
+            "filter": "driver_id=reolink-camera"
+          }
+        ],
+        "tokens": [
+          {
+            "name": "image",
+            "type": "image",
+            "title": {
+              "en": "Photo",
+              "fr": "Photo"
+            }
+          },
+          {
+            "name": "message",
+            "type": "string",
+            "title": {
+              "en": "Message",
+              "fr": "Message"
+            },
+            "example": "Motion: Camera at 16:32"
+          },
+          {
+            "name": "camera",
+            "type": "string",
+            "title": {
+              "en": "Camera",
+              "fr": "Caméra"
+            },
+            "example": "CameraPiscine"
+          },
+          {
+            "name": "time",
+            "type": "string",
+            "title": {
+              "en": "Time",
+              "fr": "Heure"
+            },
+            "example": "16:32"
+          }
+        ]
+      },
       {
         "id": "x20plus_paused_cleaning",
         "title": {

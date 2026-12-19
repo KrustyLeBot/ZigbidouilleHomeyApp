@@ -39,6 +39,9 @@
   .player { background:#000; }
   .player video, .player img { display:block; width:100%; max-height:70vh; object-fit:contain; background:#000; }
   .more { display:block; margin:16px auto; }
+  .live { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin-bottom:6px; }
+  .live .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .live code { flex:1; min-width:0; overflow-wrap:anywhere; font-size:12px; }
   .empty { text-align:center; color:var(--muted); padding:48px 0; }
 </style>
 </head>
@@ -116,7 +119,12 @@ async function showCameras() {
 // ---- one camera's timeline ----
 async function showCamera(id, fresh) {
   const data = await api('/api/cameras/' + encodeURIComponent(id) + '/events?limit=' + PAGE);
-  if (fresh || !state || state.camera !== id) state = { camera: id, events: [], done: false, openId: null };
+  if (fresh || !state || state.camera !== id) state = { camera: id, events: [], done: false, openId: null, rtsp: null };
+  if (state.rtsp === null) {
+    const { cameras } = await api('/api/cameras');
+    const me = cameras.find((c) => c.id === id);
+    state.rtsp = (me && me.rtsp) || '';
+  }
   // merge the first page: new events on top, known ones updated (a clip that just arrived)
   const known = new Map(state.events.map((e) => [e.id, e]));
   for (const e of data.events) known.set(e.id, e);
@@ -130,6 +138,7 @@ async function showCamera(id, fresh) {
 function renderCamera() {
   title.replaceChildren(el('a', { href: '#/', text: 'Caméras' }), el('span', { text: '›' }), el('span', { text: state.camera }));
   view.replaceChildren();
+  if (state.rtsp) view.append(liveBox(state.rtsp));
   if (!state.events.length) {
     view.append(el('div', { class: 'empty', text: 'Aucun événement pour cette caméra.' }));
     return;
@@ -145,6 +154,20 @@ function renderCamera() {
     more.addEventListener('click', loadMore);
     view.append(more);
   }
+}
+
+// Live view: a browser cannot play RTSP, so this is the link for a player such
+// as VLC (login: the same as this page). Opening it wakes a sleeping camera.
+function liveBox(url) {
+  const box = el('div', { class: 'live' });
+  const copy = el('button', { type: 'button', text: 'Copier le lien' });
+  copy.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(url); copy.textContent = 'Copié'; } catch (err) { copy.textContent = 'Copie impossible'; }
+  });
+  box.append(
+    el('div', { class: 'row' }, el('b', { text: 'Vue en direct' }), el('code', { text: url }), copy),
+    el('div', { class: 'muted', text: 'À ouvrir dans VLC ou un lecteur RTSP, avec le même identifiant que cette page. Une caméra endormie met quelques secondes à se réveiller.' }));
+  return box;
 }
 
 function eventRow(e) {

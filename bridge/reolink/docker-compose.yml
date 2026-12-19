@@ -42,6 +42,7 @@ services:
     env_file: .env
     environment:
       TZ: Europe/Paris
+      CAMERAS_DIR: /cameras # the path inside this container, not the host path of .env
     volumes:
       - ${CAMERAS_DIR}:/cameras:ro
       - ./auth:/auth:ro
@@ -49,6 +50,22 @@ services:
       - "${API_PORT}:8686"
     mem_limit: 128m
     networks: [ tunnel ]
+
+  # Live view only: speaks the camera's own protocol (UDP, wakes a sleeping battery camera when a viewer opens the
+  # stream) and republishes it as RTSP on :8654. Optional: drop this service and leave RTSP_URL_TEMPLATE empty if
+  # you do not want a live view. Host network is required for the UDP link to battery cameras.
+  # config/config.json holds the camera password: keep it out of git.
+  reolink-neolink:
+    image: ghcr.io/borexola/neolink.net:latest
+    container_name: reolink-neolink
+    restart: unless-stopped
+    logging: *logging
+    network_mode: host
+    environment:
+      TZ: Europe/Paris
+      NEOLINK_LOG: info
+    volumes:
+      - ./neolink/config:/config
 
 networks:
   tunnel:
