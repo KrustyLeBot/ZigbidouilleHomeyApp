@@ -88,6 +88,7 @@ Cloudflare checks them, the bridge never sees a difference.
 | `GET /media/<path>` | a photo (`image/jpeg`) or clip (`video/mp4`), with byte ranges (`Range`, 206) |
 | `GET /api/cameras/<id>/live.mp4?stream=main\|sub` | the live view as one progressive fragmented MP4 |
 | `WS /api/live?camera=<id>&stream=main\|sub` | the live view as neolink sends it (for MSE in a browser) |
+| `WS /api/cameras/<id>/talk` | two-way talk: microphone PCM to the camera speaker |
 | `GET /api/log?limit=200` | the bridge's own log |
 | `WS /api/events` | `hello`, then `event` messages |
 
@@ -119,12 +120,19 @@ sleeping battery camera, which takes a few seconds; there is nothing to stop: cl
 camera goes back to sleep on its own.
 
 - `GET /api/cameras/<id>/live.mp4`: `200 video/mp4`, streamed (chunked) for as long as the client reads: the init
-  segment, then fragments, as produced by neolink (no re-encoding). Header `X-Video-Codec` gives the codec string
-  (`avc1...` or `hvc1...`). Plays in ExoPlayer, VLC, or a `<video>` element. If the camera does not wake within
+  segment, then fragments, as produced by neolink (no re-encoding, one small fragment per frame, starting on a
+  keyframe). Header `X-Video-Codec` gives the codec string (`avc1...` or `hvc1...`); `X-Audio` is `aac` when the
+  camera's sound is in the stream (second track), `none` otherwise. A player should start after a short buffer
+  (well under a second: in ExoPlayer, a small `bufferForPlaybackMs`), as the stream is live. Plays in ExoPlayer, VLC, or a `<video>` element. If the camera does not wake within
   25 s: `503 { "error": "..." }` and no video. Unknown camera: `404`. neolink unreachable: `502`.
 - `WS /api/live`: a JSON text message `{ "type": "init", "mime": "video/mp4; codecs=\"...\"", "codec", "width",
   "height", "audio" }`, then binary messages: the init segment, then fragments (feed them to a `SourceBuffer` with
   that `mime`). Closed with code `4000`-`4002` and a reason when the camera does not wake or neolink fails.
+- `WS /api/cameras/<id>/talk`: send one text message `{ "sampleRate": 48000 }` (the microphone's rate), then binary
+  messages of raw 16-bit little-endian mono PCM at that rate (e.g. 20-100 ms each), until you close the socket.
+  Closed with code `4000`-`4002` and a reason: `talk busy` (someone else is talking), `talk unsupported` (the
+  camera has no speaker), `camera offline`, or neolink's talk switch being off. Needs `"ui": { "talk": true }` in
+  neolink's `config.json`.
 
 Errors are `{ "error": "<message>" }` with `401` (no or wrong login), `404` (unknown), `502`/`503` (live view
 unavailable).

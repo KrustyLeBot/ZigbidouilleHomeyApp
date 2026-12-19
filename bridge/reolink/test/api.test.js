@@ -136,7 +136,7 @@ test('websocket announces a new photo, then its clip', async () => {
 // camera "sleepy" never wakes (closes with "stream not ready").
 async function fakeNeolink() {
   const http = require('http');
-  const state = { admin: null, paths: [] };
+  const state = { admin: null, paths: [], talk: [] };
   const server = http.createServer((req, res) => {
     let body = '';
     req.on('data', (c) => { body += c; });
@@ -159,6 +159,15 @@ async function fakeNeolink() {
   server.on('upgrade', (req, socket, head) => {
     const url = new URL(req.url, 'http://x');
     if (url.searchParams.get('token') !== 'T') { socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n'); socket.destroy(); return; }
+    if (url.pathname === '/api/talk') {
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        ws.on('message', (data, isBinary) => {
+          state.talk.push(isBinary ? [...data] : JSON.parse(data.toString()));
+          if (state.talk.length === 2) ws.close(1000, 'bye');
+        });
+      });
+      return;
+    }
     state.paths.push(url.searchParams.get('path'));
     wss.handleUpgrade(req, socket, head, (ws) => {
       if (url.searchParams.get('path').startsWith('/sleepy/')) { setTimeout(() => ws.close(1001, 'stream not ready'), 20); return; }
@@ -215,6 +224,7 @@ test('live: neolink admin created, state merged, stream relayed on websocket and
   assert.equal(res.status, 200);
   assert.equal(res.headers.get('content-type'), 'video/mp4');
   assert.equal(res.headers.get('x-video-codec'), 'avc1.640028');
+  assert.equal(res.headers.get('x-audio'), 'none');
   const reader = res.body.getReader();
   let bytes = [];
   while (bytes.length < 5) bytes = bytes.concat([...(await reader.read()).value]);
@@ -227,6 +237,17 @@ test('live: neolink admin created, state merged, stream relayed on websocket and
   assert.match((await sleepy.json()).error, /stream not ready/);
 
   assert.deepEqual(fake.state.paths, ['/floodlight/subStream', '/floodlight/mainStream', '/sleepy/mainStream']);
+
+  // talk: what is sent before neolink answers is kept, then relayed in order; neolink's reason comes back
+  await refused(`${wsBase}/api/cameras/floodlight/talk`);
+  const reason = await new Promise((resolve, reject) => {
+    const ws = new WebSocket(`${wsBase}/api/cameras/floodlight/talk`, { headers: { Authorization: AUTH } });
+    ws.on('open', () => { ws.send(JSON.stringify({ sampleRate: 16000 })); ws.send(Buffer.from([9, 8]), { binary: true }); });
+    ws.on('close', (code, why) => resolve([code, why.toString()]));
+    ws.on('error', reject);
+  });
+  assert.deepEqual(fake.state.talk, [{ sampleRate: 16000 }, [9, 8]]);
+  assert.deepEqual(reason, [4000, 'bye']);
   fake.close();
   await api.close();
 });

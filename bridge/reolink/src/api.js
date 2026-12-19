@@ -279,6 +279,50 @@ function startApi({ port, htpasswd, library, version, neolink = null, liveWaitMs
     });
   };
 
+  // --- websocket: /api/cameras/<id>/talk (two-way talk, relayed to neolink) ---
+  // Client -> bridge: one text message {"sampleRate": 48000}, then binary
+  // 16-bit little-endian mono PCM at that rate, until it closes. The bridge
+  // closes with 4000-4002 + a reason ("talk busy", "talk unsupported"...).
+  const talkProxy = (req, socket, head, camera, user) => {
+    if (!neolink || !library.camera(camera)) {
+      socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+    liveServer.handleUpgrade(req, socket, head, (client) => {
+      log.info('talk', `${camera} opened by ${user}`);
+      liveSockets.add(client);
+      let upstream = null;
+      let closed = false;
+      const waiting = []; // what the client sent before neolink answered
+      const end = (code, reason) => {
+        if (closed) return;
+        closed = true;
+        liveSockets.delete(client);
+        if (upstream) { try { upstream.close(1000); } catch (err) { upstream.terminate(); } }
+        if (client.readyState === 1) client.close(code || 1000, (reason || '').slice(0, 120));
+        else client.terminate();
+        log.info('talk', `${camera} closed`);
+      };
+      client.on('message', (data, isBinary) => {
+        if (upstream && upstream.readyState === 1) upstream.send(data, { binary: isBinary });
+        else if (!upstream && waiting.length < 200) waiting.push([data, isBinary]);
+      });
+      client.on('close', () => end());
+      client.on('error', () => end());
+      neolink.openTalk(camera).then((ws) => {
+        if (closed) { ws.terminate(); return; }
+        upstream = ws;
+        for (const [data, isBinary] of waiting.splice(0)) ws.send(data, { binary: isBinary });
+        ws.on('close', (code, reason) => end(4000, reason.toString() || 'talk ended'));
+        ws.on('error', (err) => end(4001, err.message));
+      }, (err) => {
+        log.warn('talk', `${camera}: ${err.message}`);
+        end(4002, err.message);
+      });
+    });
+  };
+
   const liveHttp = (req, res, camera, quality) => {
     if (!neolink) return send(res, 404, { error: 'live view not configured (NEOLINK_URL)' });
     if (!library.camera(camera)) return send(res, 404, { error: `unknown camera ${camera}` });
@@ -301,19 +345,25 @@ function startApi({ port, htpasswd, library, version, neolink = null, liveWaitMs
     // res, not req: a GET's request side closes as soon as it is read
     res.on('close', () => finish());
     let codec = null;
+    let audio = false;
     const relay = (data, isBinary) => {
       if (done) return;
       if (!isBinary) {
-        try { codec = JSON.parse(data.toString()).codec || null; } catch (err) { /* not JSON: ignore */ }
+        try { const meta = JSON.parse(data.toString()); codec = meta.codec || null; audio = Boolean(meta.audio); } catch (err) { /* not JSON: ignore */ }
         return;
       }
       if (!started) {
         started = true;
         clearTimeout(timer);
+        // one small fragment per frame: nothing may hold them back (no proxy
+        // buffering, no compression, no Nagle delay on the socket)
+        if (res.socket) res.socket.setNoDelay(true);
         res.writeHead(200, {
           'Content-Type': 'video/mp4',
-          'Cache-Control': 'no-store',
+          'Cache-Control': 'no-store, no-transform',
+          'X-Accel-Buffering': 'no',
           'X-Content-Type-Options': 'nosniff',
+          'X-Audio': audio ? 'aac' : 'none',
           ...(codec ? { 'X-Video-Codec': codec } : {}),
         });
       }
@@ -335,9 +385,16 @@ function startApi({ port, htpasswd, library, version, neolink = null, liveWaitMs
   const wss = new WebSocketServer({ noServer: true });
   server.on('upgrade', (req, socket, head) => {
     const url = new URL(req.url, 'http://bridge');
-    const user = url.pathname === '/api/events' || url.pathname === '/api/live' ? authenticate(req) : null;
+    const talk = /^\/api\/cameras\/([^/]+)\/talk$/.exec(url.pathname);
+    const user = url.pathname === '/api/events' || url.pathname === '/api/live' || talk ? authenticate(req) : null;
     if (user && url.pathname === '/api/live') {
       liveProxy(req, socket, head, url, user);
+      return;
+    }
+    if (user && talk) {
+      let camera = '';
+      try { camera = decodeURIComponent(talk[1]); } catch (err) { /* bad escape: unknown camera */ }
+      talkProxy(req, socket, head, camera, user);
       return;
     }
     if (!user) {
