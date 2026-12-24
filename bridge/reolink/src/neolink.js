@@ -65,6 +65,7 @@ class Neolink {
     this.token = null;
     this.statusCache = null; // { at, cameras: Map }
     this.statusRefresh = null; // the request in flight, shared by concurrent callers
+    this.onCameras = null; // (names) => void, after every successful camera listing
   }
 
   async call(method, path, body, withToken = true) {
@@ -331,6 +332,7 @@ class Neolink {
           streams: (c.streams || []).map((s) => s.kind),
         });
       }
+      if (this.onCameras) this.onCameras([...cameras.keys()]);
     } catch (err) {
       log.warn('neolink', `camera state unavailable: ${err.message}`);
     }

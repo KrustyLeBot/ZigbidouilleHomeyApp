@@ -12,7 +12,16 @@ cameras --FTP--> <CAMERAS_DIR>/<camera>/<date>/*.jpg|*.mp4
 ```
 
 The folders are the database: nothing is imported or copied. A **camera** is a sub-folder of `CAMERAS_DIR`, and
-its name is the camera's id everywhere (page, API, Homey).
+its name is the camera's id everywhere (page, API, Homey). A camera listed in neolink's `config.json` is a camera too,
+folder or not: one left in live-only mode (no FTP) shows up with an empty history, with its live view, health check
+and alarm profile like the others.
+
+### Adding a camera
+
+1. Give it a fixed IP (DHCP lease) and, if it uploads, its FTP settings below, with its name as the remote directory.
+2. Add it to neolink's `config/config.json` under **that same name** (IP, UID, password), and restart neolink.
+3. Nothing to change in the bridge: it picks the camera up from neolink within 5 minutes, and from its folder at its
+   first upload. Without FTP there are no clips and no motion notifications, only the live view and the health check.
 
 ## Why FTP
 
@@ -184,8 +193,12 @@ GET /api/cameras/<id>/controls
 
 Patrols themselves (which positions, how long) are set in the Reolink app: the camera stores them.
 
-The light's manual on/off goes through the camera's HTTP API: give the camera an `http_address` (its IP) in
-neolink's `config.json`. Without it, neolink can only change the light's automatic mode, which has no visible effect.
+The light goes through neolink's own rule, the one its Home Assistant bridge and emergency mode use: a white LED with
+an HTTP API (mains cameras such as Lumus/Elite) is switched there, any other floodlight or spotlight through the LED
+state's `lightState`. On the battery Solar Floodlight Cam that second path answers OK and lights nothing: the manual
+on/off the Reolink app sends (Baichuan msg 288, `FloodlightManual`) exists in neolink's code but no API, MQTT or
+emergency path calls it yet (checked on neolink.net 1efbdba, 2026-12-23). An `http_address` does not help a battery
+camera, which runs no HTTP server. Fixing it takes a neolink change, not a bridge one.
 
 Errors are `{ "error": "<message>" }` with `401` (no or wrong login), `404` (unknown), `502`/`503` (live view
 unavailable).

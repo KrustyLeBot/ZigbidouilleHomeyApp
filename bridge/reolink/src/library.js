@@ -45,6 +45,7 @@ class Library extends EventEmitter {
     this.files = new Map(); // relative path -> { rel, camera, stamp, kind, size, mtimeMs, ready }
     this.dirs = new Map(); // directory -> { mtimeMs, files: Set<rel>, subdirs: string[] }
     this.events = new Map(); // camera -> Map(id -> event)
+    this.known = new Set(); // cameras neolink knows: listed even before (or without) any upload
     this.primed = false;
     this.timer = null;
     this.lastFull = 0;
@@ -248,6 +249,18 @@ class Library extends EventEmitter {
 
   // --- queries --------------------------------------------------------------
 
+  // The cameras neolink knows (by the name in its config.json). A camera that
+  // only does live (no FTP: a battery Argus left in live-only mode) has no
+  // folder, and one with FTP has none until its first upload: both are still
+  // cameras, with an empty history. An empty list from a neolink that did not
+  // answer must not be passed here: the cameras would vanish meanwhile.
+  setKnown(names) {
+    const next = new Set([...names].filter((n) => typeof n === 'string' && n && !n.includes('/')));
+    const added = [...next].filter((n) => !this.known.has(n) && !this.events.has(n));
+    this.known = next;
+    if (added.length) log.info('library', `live-only camera(s) from neolink, no upload yet: ${added.join(', ')}`);
+  }
+
   cameras() {
     const out = [];
     for (const [camera, events] of this.events) {
@@ -255,6 +268,7 @@ class Library extends EventEmitter {
       for (const e of events.values()) if (!latest || e.time > latest.time) latest = e;
       out.push({ id: camera, events: events.size, latest });
     }
+    for (const camera of this.known) if (!this.events.has(camera)) out.push({ id: camera, events: 0, latest: null });
     return out.sort((a, b) => a.id.localeCompare(b.id));
   }
 
@@ -265,7 +279,7 @@ class Library extends EventEmitter {
   // Newest first. `before` is an event time in ms: the next page starts under it.
   list(camera, { before = Infinity, limit = 50 } = {}) {
     const events = this.events.get(camera);
-    if (!events) return null;
+    if (!events) return this.known.has(camera) ? [] : null;
     return [...events.values()]
       .filter((e) => e.time < before)
       .sort((a, b) => b.time - a.time || (a.id < b.id ? 1 : -1))
