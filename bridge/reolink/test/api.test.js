@@ -369,9 +369,14 @@ test('alarm app: level + profiles, test notification on the event stream, backlo
   assert.equal(note.notification.kind, 'test');
   assert.match(note.notification.event.photo, /^\/media\/floodlight\/.*\.jpg$/);
   assert.equal((await post('/api/cameras/nope/test', {})).status, 404);
+  assert.equal((await post('/api/cameras/floodlight/test', { kind: 'fire' })).status, 400);
+  const lost = await (await post('/api/cameras/floodlight/test', { kind: 'unreachable' })).json();
+  assert.equal(lost.kind, 'unreachable');
+  assert.equal(lost.test, true);
+  await post('/api/cameras/floodlight/test', { kind: 'battery' });
 
   const backlog = await (await fetch(`${base}/api/notifications?after=${before}`, { headers: { Authorization: AUTH } })).json();
-  assert.equal(backlog.notifications.length, 1);
+  assert.equal(backlog.notifications.length, 3);
   assert.equal(backlog.notifications[0].seq, note.notification.seq);
   const cameras = await (await fetch(`${base}/api/cameras`, { headers: { Authorization: AUTH } })).json();
   assert.deepEqual(cameras.cameras[0].profile.notify, 'always');

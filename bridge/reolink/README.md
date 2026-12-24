@@ -105,7 +105,7 @@ Cloudflare checks them, the bridge never sees a difference.
 | `GET /api/guard` | the alarm app's state: level, profiles, health of each camera (see below) |
 | `POST /api/guard` | `{ "level"?, "profiles"? }`: the alarm level and the cameras' profiles, from the alarm app |
 | `GET /api/notifications?after=<seq>` | `{ last, notifications: [notification] }`: those sent after `seq` (the last 100 are kept) |
-| `POST /api/cameras/<id>/test` | `{}`: sends a test notification with the camera's latest event |
+| `POST /api/cameras/<id>/test` | `{ "kind": "motion"\|"battery"\|"unreachable" }`: sends that notification as a test (`test: true`; motion carries the camera's latest event) |
 | `POST /api/health/check` | `{}` or `{ "camera": "<id>" }`: runs the health check now (answers `202` at once) |
 | `GET /api/log?limit=200` | the bridge's own log |
 | `WS /api/events` | `hello`, then `event` messages |
@@ -249,7 +249,7 @@ The response, and `GET /api/guard`, is the state: `{ level, levelAt, profilesAt,
 lastNotification, cameras: { <id>: { health, features, profile, applied } } }`. `profilesAt` is null when no profile
 came since start-up: the app then sends its own copy back. Every change goes out as `{ "type": "guard", "guard":
 state }` on the event websocket. The web page shows the same profile as a matrix on each camera's page (rows: PIR,
-privacy mode if the camera has one, notifications; columns: the three levels and "Toujours"). On each change the bridge switches the cameras
+privacy mode if the camera has one, notifications; columns: the three alarm levels). On each change the bridge switches the cameras
 that differ from what they should hold (waking them), leaving privacy mode before switching the PIR and entering it
 after. A camera that does not answer is tried again every 10 minutes, and as soon as it sends a photo. A switch made by
 hand (web page, the app's live view) stays until the next change. The Homey app's PIR flow card no longer switches
@@ -271,7 +271,8 @@ missed while disconnected):
   "battery": 18, "lastContact": <ms> }   // battery / unreachable only
 ```
 
-The web page has a "Tester la notification" button under each camera and in its profile: a `test` notification with its latest clip.
+The web page has three test buttons under each camera and in its profile: detection (kind `test`, with the latest clip),
+low battery (cameras with a battery) and lost connection. They only send the notification, nothing else changes.
 
 ## Settings
 
