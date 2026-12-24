@@ -229,8 +229,8 @@ class Library extends EventEmitter {
     if (!this.primed) return;
     for (const [id, event] of events) {
       const was = previous.get(id);
-      if (!was) this.emit('event', { phase: event.photo ? 'photo' : 'clip', event });
-      else if (!was.video && event.video) this.emit('event', { phase: 'clip', event });
+      if (!was) this.emit('event', { phase: event.photo ? 'photo' : 'clip', event, isNew: true });
+      else if (!was.video && event.video) this.emit('event', { phase: 'clip', event, isNew: false });
     }
   }
 

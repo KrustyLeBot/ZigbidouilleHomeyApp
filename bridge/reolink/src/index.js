@@ -20,6 +20,7 @@ const { Library } = require('./library');
 const { Htpasswd } = require('./htpasswd');
 const { startApi } = require('./api');
 const { Neolink } = require('./neolink');
+const { Guard } = require('./guard');
 const { version } = require('../package.json');
 
 const config = {
@@ -47,13 +48,17 @@ async function main() {
     log.warn('bridge', 'BRIDGE_USERNAME / BRIDGE_PASSWORD not set: neolink\'s web API stays open to the LAN');
   }
   if (neolink) neolink.status().catch(() => {}); // early sign-in, creates neolink's admin if needed
-  const api = await startApi({ port: config.httpPort, htpasswd, library, version, neolink });
+  // health checks, alarm profiles and the alarm app's notifications
+  const guard = new Guard({ library, neolink, lowBattery: Number(process.env.LOW_BATTERY) || 20 });
+  guard.start();
+  const api = await startApi({ port: config.httpPort, htpasswd, library, version, neolink, guard });
 
   log.info('bridge', `reolink-bridge ${version} up, reading ${path.resolve(config.camerasDir)}`);
 
   const stop = async (signal) => {
     log.info('bridge', `${signal}, stopping`);
     library.stop();
+    guard.stop();
     await Promise.race([api.close(), new Promise((r) => setTimeout(r, 3000))]);
     process.exit(0);
   };

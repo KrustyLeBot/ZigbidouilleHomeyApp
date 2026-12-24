@@ -77,7 +77,7 @@ function clientAddress(req) {
 
 const mediaUrl = (rel) => `/media/${rel.split('/').map(encodeURIComponent).join('/')}`;
 
-function startApi({ port, htpasswd, library, version, neolink = null, liveWaitMs = 25000 }) {
+function startApi({ port, htpasswd, library, version, neolink = null, guard = null, liveWaitMs = 25000 }) {
   const sessions = new Sessions();
   const authenticate = (req) => htpasswd.checkHeader(req.headers.authorization) || sessions.user(req);
 
@@ -93,11 +93,15 @@ function startApi({ port, htpasswd, library, version, neolink = null, liveWaitMs
   const pirRead = (id, value) => {
     const entry = { enabled: value.enabled, readAt: Date.now() };
     pirState.set(id, entry);
+    if (guard) guard.notePir(id, value.enabled);
     return entry;
   };
   // `state` is neolink's view of the camera (online, asleep, battery), when
   // neolink runs and knows it under the same name as the camera's folder.
-  const cameraJson = (c, state) => ({
+  const cameraJson = (c, state) => {
+    const g = guard ? guard.cameraState(c.id) : null;
+    const health = g && g.health;
+    return {
     id: c.id,
     name: c.id,
     events: c.events,
@@ -106,12 +110,22 @@ function startApi({ port, htpasswd, library, version, neolink = null, liveWaitMs
     live: Boolean(neolink),
     online: state ? state.online : null,
     asleep: state ? state.asleep : null,
-    battery: state ? state.battery : null,
-    charging: state ? state.charging : null,
+    // neolink's last reading, else the health check's
+    battery: state && state.battery !== null ? state.battery : health ? health.battery : null,
+    charging: state && state.battery !== null ? state.charging : health ? health.charging : null,
     // the PIR switch as last read ON THE CAMERA, and when: reading it again
     // would wake a battery camera, so a list shows this, the live view reads fresh
     pir: pirState.get(c.id) || null,
-  });
+    // the health check (null until the first one) and what the camera can do (null: not known yet)
+    health: health ? { reachable: health.reachable, lastContact: health.lastContact, checkedAt: health.checkedAt, error: health.error } : null,
+    features: g ? g.features : null,
+    profile: g ? g.profile : null,
+    };
+  };
+  const notificationJson = (n) => {
+    const { event, ...rest } = n;
+    return { ...rest, event: event ? eventJson(event) : null };
+  };
   const cameraStates = async () => (neolink ? neolink.status() : new Map());
 
   // GET /media/<relative path>, with Range support: a browser must be able to
@@ -203,6 +217,8 @@ function startApi({ port, htpasswd, library, version, neolink = null, liveWaitMs
       }
       return serveMedia(req, res, rel);
     }
+    if (req.method === 'POST' && (url.pathname === '/api/guard' || url.pathname === '/api/health/check'
+      || /^\/api\/cameras\/[^/]+\/test$/.test(url.pathname))) return guardPost(req, res, url, user);
     const control = /^\/api\/cameras\/([^/]+)\/(ptz|light|preset|patrol|guard|pir)$/.exec(url.pathname);
     if (req.method === 'POST' && control) return cameraCommand(req, res, decodeURIComponent(control[1]), control[2], user);
     if (req.method !== 'GET') return send(res, 404, { error: 'not found' });
@@ -229,6 +245,15 @@ function startApi({ port, htpasswd, library, version, neolink = null, liveWaitMs
         camera: cameraJson(camera, states.get(id)),
         events: library.list(id, { before, limit }).map(eventJson),
       }));
+    }
+    if (url.pathname === '/api/guard') {
+      if (!guard) return send(res, 404, { error: 'not found' });
+      return send(res, 200, guard.state());
+    }
+    if (url.pathname === '/api/notifications') {
+      if (!guard) return send(res, 404, { error: 'not found' });
+      const after = Number(url.searchParams.get('after')) || 0;
+      return send(res, 200, { last: guard.seq, notifications: guard.since(after).map(notificationJson) });
     }
     if (url.pathname === '/api/log') {
       return send(res, 200, { entries: log.list(Number(url.searchParams.get('limit')) || 200) });
@@ -347,26 +372,70 @@ function startApi({ port, htpasswd, library, version, neolink = null, liveWaitMs
     }
   };
 
-  const cameraCommand = async (req, res, camera, kind, user) => {
-    // JSON only, and from this site only: a form on another site cannot send it
-    // with the user's cookie
-    if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) return send(res, 415, { error: 'send JSON' });
+  // JSON only, and from this site only: a form on another site cannot send it
+  // with the user's cookie. Answers the refusal itself and returns null.
+  const refuseForeign = (req, res) => {
+    if (!/^application\/json\b/i.test(req.headers['content-type'] || '')) return send(res, 415, { error: 'send JSON' }) || true;
     const origin = req.headers.origin;
     if (origin && origin !== 'null') {
       let host = null;
       try { host = new URL(origin).host; } catch (err) { /* bad origin: refused below */ }
-      if (host !== req.headers.host) return send(res, 403, { error: 'cross-site request refused' });
+      if (host !== req.headers.host) return send(res, 403, { error: 'cross-site request refused' }) || true;
     }
+    return false;
+  };
+  const jsonBody = async (req, res) => {
+    try {
+      const body = JSON.parse((await readBody(req)) || '{}');
+      return body && typeof body === 'object' ? body : {};
+    } catch (err) {
+      send(res, 400, { error: 'bad JSON' });
+      return null;
+    }
+  };
+
+  // --- the alarm app: level + profiles, health check on demand, test notification ---
+  const guardPost = async (req, res, url, user) => {
+    if (refuseForeign(req, res)) return undefined;
+    if (!guard) return send(res, 404, { error: 'not found' });
+    const body = await jsonBody(req, res);
+    if (!body) return undefined;
+    if (url.pathname === '/api/guard') {
+      const error = guard.update(body);
+      if (error) return send(res, 400, { error });
+      return send(res, 200, guard.state());
+    }
+    if (url.pathname === '/api/health/check') {
+      if (!neolink) return send(res, 404, { error: 'the health check needs neolink (NEOLINK_URL)' });
+      const camera = typeof body.camera === 'string' ? body.camera : null;
+      if (camera && !library.camera(camera)) return send(res, 404, { error: `unknown camera ${camera}` });
+      log.info('guard', `health check asked by ${user}${camera ? ` for ${camera}` : ''}`);
+      if (camera) guard.check(camera); else guard.checkAll();
+      return send(res, 202, { ok: true });
+    }
+    let camera = '';
+    try { camera = decodeURIComponent(url.pathname.split('/')[3]); } catch (err) { /* unknown below */ }
+    const n = guard.test(camera);
+    if (!n) return send(res, 404, { error: `unknown camera ${camera}` });
+    log.info('guard', `test notification for ${camera} sent by ${user}`);
+    return send(res, 200, notificationJson(n));
+  };
+
+  const cameraCommand = async (req, res, camera, kind, user) => {
+    if (refuseForeign(req, res)) return undefined;
     if (!neolink) return send(res, 404, { error: 'camera controls need neolink (NEOLINK_URL)' });
     if (!library.camera(camera)) return send(res, 404, { error: `unknown camera ${camera}` });
-    let body;
-    try {
-      body = JSON.parse((await readBody(req)) || '{}');
-    } catch (err) {
-      return send(res, 400, { error: 'bad JSON' });
-    }
-    const checked = commandBody(kind, body && typeof body === 'object' ? body : {});
+    const body = await jsonBody(req, res);
+    if (!body) return undefined;
+    const checked = commandBody(kind, body);
     if (typeof checked === 'string') return send(res, 400, { error: checked });
+    if (kind === 'pir' && guard && !req.headers['user-agent']) {
+      // The Homey app (Node, no User-Agent) still has its PIR flow cards, but the
+      // PIR now follows the alarm app's profiles: its request is answered as done
+      // so its flows go on, and the camera is left alone.
+      log.info('control', `${camera}: PIR ${checked.enabled ? 'on' : 'off'} from Homey ignored (the alarm app's profile decides)`);
+      return send(res, 200, { enabled: checked.enabled, readAt: Date.now(), ignored: true });
+    }
     if (kind === 'pir') {
       try {
         const read = pirRead(camera, await neolink.setPir(camera, checked.enabled));
@@ -518,7 +587,12 @@ function startApi({ port, htpasswd, library, version, neolink = null, liveWaitMs
       });
       log.info('api', `event stream opened by ${user} (${req.socket.remoteAddress})`);
       ws.on('close', () => log.info('api', `event stream closed by ${user}`));
-      ws.send(JSON.stringify({ type: 'hello', version, cameras: library.cameras().map((c) => cameraJson(c)) }));
+      ws.send(JSON.stringify({
+        type: 'hello', version, cameras: library.cameras().map((c) => cameraJson(c)),
+        // the alarm app sends its level and profiles back on each connection (POST /api/guard),
+        // and reads what it missed with GET /api/notifications?after=<its last seq>
+        ...(guard ? { level: guard.level, lastNotification: guard.seq } : {}),
+      }));
     });
   });
 
@@ -526,15 +600,19 @@ function startApi({ port, htpasswd, library, version, neolink = null, liveWaitMs
     const json = JSON.stringify(message);
     for (const ws of wss.clients) if (ws.readyState === 1) ws.send(json);
   };
-  const onEvent = ({ phase, event }) => {
+  const onEvent = ({ phase, event, isNew }) => {
     log.info(`Camera ${event.camera}`, `${phase} ${event.id}`);
     broadcast({ type: 'event', phase, camera: event.camera, event: eventJson(event) });
+    if (guard) guard.onEvent(phase, event, isNew !== false);
     // a camera that just sent a photo is awake: a free chance to refresh its PIR state
     if (neolink && phase === 'photo') {
       neolink.pir(event.camera, { wake: false }).then((value) => pirRead(event.camera, value), () => { /* asleep again: keep the last one */ });
     }
   };
   library.on('event', onEvent);
+  const onNotification = (n) => broadcast({ type: 'notification', notification: notificationJson(n) });
+  const onGuardPir = (camera, value) => pirRead(camera, value);
+  if (guard) { guard.on('notification', onNotification); guard.on('pir', onGuardPir); }
 
   const pinger = setInterval(() => {
     for (const ws of wss.clients) {
@@ -558,6 +636,7 @@ function startApi({ port, htpasswd, library, version, neolink = null, liveWaitMs
         close: () => new Promise((r) => {
           clearInterval(pinger);
           library.off('event', onEvent);
+          if (guard) { guard.off('notification', onNotification); guard.off('pir', onGuardPir); }
           for (const ws of wss.clients) ws.terminate();
           for (const ws of liveSockets) ws.terminate();
           wss.close();
