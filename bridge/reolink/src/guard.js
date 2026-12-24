@@ -13,11 +13,14 @@
 // - notifications: what the app shows, as `notification` messages on the
 //   event websocket, plus a short backlog the app reads after a reconnection.
 //
-// Nothing is stored on disk: the container is read-only and its compose file
-// must not change. The app is the owner of the profiles and of the level, and
-// sends both again each time its event stream connects, so a restarted bridge
-// is back in step within seconds.
+// Kept on disk when a writable folder is mounted (STATE_FILE, /data/guard.json):
+// the level, the profiles, the last notification seq and the open health
+// alerts, so a restart neither forgets the profiles nor alerts twice. Without
+// it everything lives in memory, and the app sends its copy back on its next
+// connection (profilesAt null).
 
+const fs = require('fs');
+const path = require('path');
 const EventEmitter = require('events');
 const log = require('./log');
 
@@ -50,7 +53,7 @@ function resolve(setting, level) {
 
 class Guard extends EventEmitter {
   constructor({
-    library, neolink = null, now = () => Date.now(),
+    library, neolink = null, now = () => Date.now(), stateFile = null,
     healthEveryMs = 3 * HOUR, firstCheckMs = 2 * 60000, recheckMs = 5 * 60000,
     retryMs = 10 * 60000, lowBattery = 20, batteryHysteresis = 5, backlog = 100,
   }) {
@@ -71,6 +74,58 @@ class Guard extends EventEmitter {
     this.checking = null;
     this.queue = Promise.resolve();
     this.generation = 0;
+    this.stateFile = stateFile;
+    this.load();
+  }
+
+  // --- persistence -------------------------------------------------------------
+
+  load() {
+    if (!this.stateFile) return;
+    let data;
+    try {
+      data = JSON.parse(fs.readFileSync(this.stateFile, 'utf8'));
+    } catch (err) {
+      if (err.code !== 'ENOENT') log.warn('guard', `cannot read ${this.stateFile}: ${err.message}`);
+      return;
+    }
+    if (data.version !== 1) return;
+    if (LEVELS.includes(data.level)) { this.level = data.level; this.levelAt = data.levelAt || null; }
+    if (data.profiles && typeof data.profiles === 'object') {
+      const file = this.stateFile;
+      this.stateFile = null; // no write while reading
+      this.update({ profiles: data.profiles });
+      this.stateFile = file;
+      this.profilesAt = data.profilesAt || this.now();
+    }
+    if (Number.isFinite(data.seq) && data.seq > this.seq) this.seq = data.seq;
+    for (const [camera, h] of Object.entries(data.health || {})) {
+      const mine = this.healthOf(camera);
+      mine.lastContact = h.lastContact || null;
+      mine.alerts = { unreachable: Boolean(h.unreachable), battery: Boolean(h.battery) };
+      if (h.unreachable) mine.reachable = false;
+    }
+    log.info('guard', `state read from ${this.stateFile}: level ${this.level || 'unknown'}, ${this.profiles.size} profile(s)`);
+  }
+
+  save() {
+    if (!this.stateFile) return;
+    const health = {};
+    for (const [camera, h] of this.health) {
+      health[camera] = { lastContact: h.lastContact, unreachable: h.alerts.unreachable, battery: h.alerts.battery };
+    }
+    const data = {
+      version: 1, level: this.level, levelAt: this.levelAt, profilesAt: this.profilesAt, seq: this.seq,
+      profiles: Object.fromEntries(this.profiles), health,
+    };
+    const tmp = `${this.stateFile}.tmp`;
+    try {
+      fs.writeFileSync(tmp, JSON.stringify(data, null, 2));
+      fs.renameSync(tmp, this.stateFile);
+    } catch (err) {
+      if (!this.saveWarned) log.warn('guard', `cannot write ${this.stateFile} (${err.message}): profiles kept in memory only`);
+      this.saveWarned = true;
+    }
   }
 
   start() {
@@ -98,6 +153,7 @@ class Guard extends EventEmitter {
     this.seq += 1;
     const n = { seq: this.seq, time: this.now(), ...fields };
     this.notifications.push(n);
+    this.save();
     if (this.notifications.length > this.opts.backlog) this.notifications.shift();
     log.info(`Camera ${n.camera}`, `notification ${n.kind}: ${n.text}`);
     this.emit('notification', n);
@@ -181,7 +237,7 @@ class Guard extends EventEmitter {
       this.profilesAt = this.now();
     }
     this.applyAll();
-    if (changed) this.emit('changed');
+    if (changed) { this.save(); this.emit('changed'); }
     return null;
   }
 

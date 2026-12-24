@@ -14,6 +14,7 @@
 // The FTP server is a separate container (docker-compose.yml): this one only
 // reads the folders, so it can run read-only and with the folders mounted :ro.
 
+const fs = require('fs');
 const path = require('path');
 const log = require('./log');
 const { Library } = require('./library');
@@ -55,7 +56,11 @@ async function main() {
     setInterval(() => neolink.status().catch(() => {}), 5 * 60 * 1000).unref();
   }
   // health checks, alarm profiles and the alarm app's notifications
-  const guard = new Guard({ library, neolink, lowBattery: Number(process.env.LOW_BATTERY) || 20 });
+  // a writable folder for the profiles and the alarm level; absent (read-only container): memory only
+  const stateDir = path.dirname(process.env.STATE_FILE || '/data/guard.json');
+  const stateFile = fs.existsSync(stateDir) ? (process.env.STATE_FILE || '/data/guard.json') : null;
+  if (!stateFile) log.warn('bridge', `${stateDir} is not mounted: the alarm profiles are kept in memory only (the app restores them)`);
+  const guard = new Guard({ library, neolink, stateFile, lowBattery: Number(process.env.LOW_BATTERY) || 20 });
   guard.start();
   const api = await startApi({ port: config.httpPort, htpasswd, library, version, neolink, guard });
 
