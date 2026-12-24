@@ -47,7 +47,13 @@ async function main() {
   if (neolink && !(config.username && config.password)) {
     log.warn('bridge', 'BRIDGE_USERNAME / BRIDGE_PASSWORD not set: neolink\'s web API stays open to the LAN');
   }
-  if (neolink) neolink.status().catch(() => {}); // early sign-in, creates neolink's admin if needed
+  if (neolink) {
+    // neolink's cameras are cameras of the bridge too, even with no FTP folder
+    // (live only): kept fresh without waiting for a page to ask
+    neolink.onCameras = (names) => library.setKnown(names);
+    neolink.status().catch(() => {}); // early sign-in, creates neolink's admin if needed
+    setInterval(() => neolink.status().catch(() => {}), 5 * 60 * 1000).unref();
+  }
   // health checks, alarm profiles and the alarm app's notifications
   const guard = new Guard({ library, neolink, lowBattery: Number(process.env.LOW_BATTERY) || 20 });
   guard.start();

@@ -135,3 +135,21 @@ test('finds files in a year/month/day nesting', () => {
   assert.equal(events.length, 1);
   assert.match(events[0].video, /073212\.mp4$/);
 });
+
+test('a camera neolink knows is listed with no folder, and keeps its clips once it uploads', () => {
+  const root = tmpRoot();
+  put(root, `floodlight/2026-12-19/${name('20261219060000', 'jpg')}`);
+  const lib = new Library({ root, settleMs: 0 });
+  lib.poll(true);
+  lib.setKnown(['floodlight', 'ArgusChat']);
+  assert.deepEqual(lib.cameras().map((c) => [c.id, c.events]), [['ArgusChat', 0], ['floodlight', 1]]);
+  assert.equal(lib.camera('ArgusChat').latest, null);
+  assert.deepEqual(lib.list('ArgusChat'), []);
+  assert.equal(lib.list('nope'), null);
+  put(root, `ArgusChat/2026-12-19/${name('20261219070000', 'jpg')}`);
+  lib.poll(false);
+  lib.poll(false); // size stable: counted
+  assert.deepEqual(lib.cameras().map((c) => [c.id, c.events]), [['ArgusChat', 1], ['floodlight', 1]]);
+  lib.setKnown([]);
+  assert.deepEqual(lib.cameras().map((c) => c.id), ['ArgusChat', 'floodlight']); // folders stay
+});
