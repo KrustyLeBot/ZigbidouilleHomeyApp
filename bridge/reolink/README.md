@@ -231,7 +231,12 @@ POST /api/guard
 - `pir`: its motion sensor;
 - `privacy`: its privacy mode (dark: no video, no detection), only on a camera that has one.
 
-Both fields are optional; `profiles` replaces all the previous ones. On each change the bridge switches the cameras
+All fields are optional; `profiles` replaces all the previous ones, `set` (same shape) only the cameras it names.
+The response, and `GET /api/guard`, is the state: `{ level, levelAt, profilesAt, lowBattery, healthEveryHours,
+lastNotification, cameras: { <id>: { health, features, profile, applied } } }`. `profilesAt` is null when no profile
+came since start-up: the app then sends its own copy back. Every change goes out as `{ "type": "guard", "guard":
+state }` on the event websocket. The web page shows the same profile as a matrix on each camera's page (rows: PIR,
+privacy mode if the camera has one, notifications; columns: the three levels and "Toujours"). On each change the bridge switches the cameras
 that differ from what they should hold (waking them), leaving privacy mode before switching the PIR and entering it
 after. A camera that does not answer is tried again every 10 minutes, and as soon as it sends a photo. A switch made by
 hand (web page, the app's live view) stays until the next change. The Homey app's PIR flow card no longer switches
@@ -251,7 +256,7 @@ missed while disconnected):
   "battery": 18, "lastContact": <ms> }   // battery / unreachable only
 ```
 
-The web page has a "Tester la notification" button under each camera: a `test` notification with its latest clip.
+The web page has a "Tester la notification" button under each camera and in its profile: a `test` notification with its latest clip.
 
 ## Settings
 

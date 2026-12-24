@@ -25,6 +25,7 @@
   .camera:hover { border-color:var(--accent); }
   .camera > a { display:block; text-decoration:none; color:inherit; }
   .camera .actions { display:flex; gap:8px; align-items:center; padding:0 12px 10px; }
+  .profile .actions { display:flex; gap:8px; align-items:center; margin-top:8px; }
   .camera .shot { aspect-ratio:16/9; background:var(--bg); display:block; width:100%; object-fit:cover; }
   .camera .info { padding:10px 12px; }
   .camera b { display:block; font-size:15px; }
@@ -57,6 +58,16 @@
   .live { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin-bottom:6px; }
   .live .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
   .live code { flex:1; min-width:0; overflow-wrap:anywhere; font-size:12px; }
+  .profile { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin:8px 0 6px; }
+  .profile .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; justify-content:space-between; }
+  .matrix { display:grid; grid-template-columns:minmax(110px, 1.4fr) repeat(4, minmax(56px, 1fr)); gap:6px; margin:10px 0; align-items:center; }
+  .matrix .colhead { font-size:11px; color:var(--muted); text-align:center; text-transform:uppercase; letter-spacing:.03em; }
+  .matrix .colhead.always { color:var(--accent); }
+  .matrix .rowhead { font-weight:600; }
+  .cell { height:34px; border-radius:8px; border:1px solid var(--line); background:var(--bg); color:var(--muted); font-size:13px; padding:0; }
+  .cell.on { background:var(--accent); border-color:var(--accent); color:#fff; }
+  .cell.always.on { background:#0b7d7d; border-color:#0b7d7d; }
+  .cell.dim { opacity:.35; }
   .empty { text-align:center; color:var(--muted); padding:48px 0; }
 </style>
 </head>
@@ -73,6 +84,7 @@ const title = document.getElementById('title');
 const PAGE = 40;
 let state = null; // { camera, events: [], done: bool, openId }
 let timer = null;
+let guardState = null; // GET /api/guard: the alarm level and the cameras' profiles
 
 function el(tag, props, ...children) {
   const node = document.createElement(tag);
@@ -157,6 +169,86 @@ function testRow(cameraId) {
   return el('div', { class: 'actions' }, button, result);
 }
 
+// ---- alarm profile: one row per switch, one column per alarm level, plus "always" ----
+// Shared with the alarm app (Cerbere): both edit the same profile on the bridge,
+// which switches the camera itself when the alarm level changes.
+const LEVELS = [['disarmed', 'Désactivée'], ['night', 'Nuit'], ['armed', 'Activée']];
+const LEVEL_NAMES = { disarmed: 'désactivée', night: 'mode nuit', armed: 'activée' };
+const DEFAULTS = { notify: { disarmed: false, night: true, armed: true }, pir: { disarmed: false, night: true, armed: true }, privacy: { disarmed: false, night: false, armed: false } };
+const asLevels = (v, key) => (v === 'always' ? { disarmed: true, night: true, armed: true }
+  : v === 'never' ? { disarmed: false, night: false, armed: false } : v || DEFAULTS[key]);
+
+function profileBox(cameraId) {
+  const cam = (guardState.cameras || {})[cameraId] || {};
+  const features = cam.features || {};
+  const profile = { ...(cam.profile || {}) };
+  const rows = [['pir', 'Détection (PIR)'], ['privacy', 'Mode privé'], ['notify', 'Notifications']]
+    .filter(([key]) => (key === 'pir' ? features.pir !== false : key === 'privacy' ? features.privacy === true : true));
+  for (const [key] of rows) if (profile[key] === undefined) profile[key] = DEFAULTS[key];
+  const status = el('span', { class: 'muted' });
+  const save = async () => {
+    status.textContent = 'Enregistrement…';
+    try {
+      const res = await fetch('/api/guard', {
+        method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ set: { [cameraId]: Object.fromEntries(rows.map(([k]) => [k, profile[k]])) } }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'HTTP ' + res.status);
+      guardState = data;
+      status.textContent = 'Enregistré';
+    } catch (err) {
+      status.textContent = 'Erreur : ' + err.message;
+    }
+  };
+  const matrix = el('div', { class: 'matrix' }, el('span'));
+  for (const [, label] of LEVELS) matrix.append(el('span', { class: 'colhead', text: label }));
+  matrix.append(el('span', { class: 'colhead always', text: 'Toujours' }));
+  for (const [key, label] of rows) {
+    matrix.append(el('span', { class: 'rowhead', text: label }));
+    const cells = [];
+    const paint = () => {
+      const always = profile[key] === 'always';
+      const levels = asLevels(profile[key], key);
+      LEVELS.forEach(([level], i) => {
+        cells[i].className = 'cell' + (levels[level] ? ' on' : '') + (always ? ' dim' : '');
+        cells[i].textContent = levels[level] ? 'Oui' : 'Non';
+      });
+      cells[3].className = 'cell always' + (always ? ' on' : '');
+      cells[3].textContent = always ? 'Oui' : '—';
+    };
+    LEVELS.forEach(([level]) => {
+      const cell = el('button', { type: 'button' });
+      cell.addEventListener('click', () => {
+        const levels = { ...asLevels(profile[key] === 'always' ? null : profile[key], key) };
+        levels[level] = !levels[level];
+        profile[key] = levels;
+        paint(); save();
+      });
+      cells.push(cell);
+      matrix.append(cell);
+    });
+    const always = el('button', { type: 'button', title: 'Actif quel que soit l’état de l’alarme' });
+    always.addEventListener('click', () => {
+      profile[key] = profile[key] === 'always' ? { ...DEFAULTS[key] } : 'always';
+      paint(); save();
+    });
+    cells.push(always);
+    matrix.append(always);
+    paint();
+  }
+  const h = cam.health;
+  const health = !h ? 'Santé : pas encore vérifiée'
+    : h.reachable === false ? 'Injoignable' + (h.lastContact ? ' · dernier contact ' + ago(h.lastContact) : '')
+    : 'Joignable · vérifiée ' + ago(h.checkedAt || h.lastContact);
+  const level = guardState.level ? 'Alarme ' + LEVEL_NAMES[guardState.level] : 'État de l’alarme inconnu (Cerbère l’envoie)';
+  return el('div', { class: 'profile' },
+    el('div', { class: 'row' }, el('b', { text: 'Profil d’alarme' }), el('span', { class: 'muted', text: level })),
+    matrix,
+    el('div', { class: 'row' }, el('span', { class: 'muted', text: health }), status),
+    testRow(cameraId));
+}
+
 // ---- one camera's timeline ----
 async function showCamera(id, fresh) {
   const data = await api('/api/cameras/' + encodeURIComponent(id) + '/events?limit=' + PAGE);
@@ -167,6 +259,7 @@ async function showCamera(id, fresh) {
     state.live = Boolean(me && me.live);
     state.snapshot = (me && me.snapshot) || null;
   }
+  guardState = await api('/api/guard').catch(() => null);
   // merge the first page: new events on top, known ones updated (a clip that just arrived)
   const known = new Map(state.events.map((e) => [e.id, e]));
   for (const e of data.events) known.set(e.id, e);
@@ -183,6 +276,7 @@ function renderCamera() {
   title.replaceChildren(el('a', { href: '#/', text: 'Caméras' }), el('span', { text: '›' }), el('span', { text: state.camera }));
   view.replaceChildren();
   if (state.live) view.append(liveBox(state.camera, state.snapshot));
+  if (guardState) view.append(profileBox(state.camera));
   if (!state.events.length) {
     view.append(el('div', { class: 'empty', text: 'Aucun événement pour cette caméra.' }));
     return;

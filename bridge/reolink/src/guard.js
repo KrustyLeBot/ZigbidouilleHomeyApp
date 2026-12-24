@@ -62,6 +62,7 @@ class Guard extends EventEmitter {
     this.level = null; // unknown until the app says
     this.levelAt = null;
     this.profiles = new Map(); // camera -> { notify, pir, privacy }
+    this.profilesAt = null; // null: none received since start-up (the app then sends its copy back)
     this.health = new Map(); // camera -> { reachable, lastContact, checkedAt, error, battery, charging, features, alerts }
     this.applied = new Map(); // camera -> { pir, privacy, at, error } (what the camera holds after our last switch)
     this.notifications = []; // newest last
@@ -142,8 +143,10 @@ class Guard extends EventEmitter {
 
   // --- profiles and level ----------------------------------------------------
 
-  // `body`: { level?, profiles?: { <camera>: { notify, pir, privacy } } }. The
-  // profiles given replace all the previous ones. Returns an error message or null.
+  // `body`: { level?, profiles?, set? }, each { <camera>: { notify, pir, privacy } }.
+  // `profiles` replaces all the previous ones, `set` only the cameras it names
+  // (the web page and the app edit one camera at a time). Returns an error
+  // message or null.
   update(body) {
     let level = this.level;
     if (body.level !== undefined) {
@@ -151,10 +154,11 @@ class Guard extends EventEmitter {
       level = body.level;
     }
     let profiles = null;
-    if (body.profiles !== undefined) {
-      if (!body.profiles || typeof body.profiles !== 'object') return 'profiles: { camera: { notify, pir, privacy } }';
-      profiles = new Map();
-      for (const [camera, p] of Object.entries(body.profiles)) {
+    for (const field of ['profiles', 'set']) {
+      if (body[field] === undefined) continue;
+      if (!body[field] || typeof body[field] !== 'object') return `${field}: { camera: { notify, pir, privacy } }`;
+      if (!profiles) profiles = field === 'set' ? new Map(this.profiles) : new Map();
+      for (const [camera, p] of Object.entries(body[field])) {
         const out = {};
         for (const key of SETTINGS) {
           if (p == null || p[key] === undefined || p[key] === null) continue;
@@ -165,13 +169,19 @@ class Guard extends EventEmitter {
         profiles.set(camera, out);
       }
     }
-    if (level !== this.level) {
+    const levelChanged = level !== this.level;
+    if (levelChanged) {
       log.info('guard', `alarm level ${this.level || 'unknown'} -> ${level}`);
       this.level = level;
       this.levelAt = this.now();
     }
-    if (profiles) this.profiles = profiles;
+    const changed = levelChanged || (profiles && JSON.stringify([...profiles]) !== JSON.stringify([...this.profiles]));
+    if (profiles) {
+      this.profiles = profiles;
+      this.profilesAt = this.now();
+    }
     this.applyAll();
+    if (changed) this.emit('changed');
     return null;
   }
 
@@ -351,7 +361,7 @@ class Guard extends EventEmitter {
     const cameras = {};
     for (const c of this.library.cameras()) cameras[c.id] = this.cameraState(c.id);
     return {
-      level: this.level, levelAt: this.levelAt, lowBattery: this.opts.lowBattery,
+      level: this.level, levelAt: this.levelAt, profilesAt: this.profilesAt, lowBattery: this.opts.lowBattery,
       healthEveryHours: this.opts.healthEveryMs / HOUR, lastNotification: this.seq, cameras,
     };
   }

@@ -612,7 +612,9 @@ function startApi({ port, htpasswd, library, version, neolink = null, guard = nu
   library.on('event', onEvent);
   const onNotification = (n) => broadcast({ type: 'notification', notification: notificationJson(n) });
   const onGuardPir = (camera, value) => pirRead(camera, value);
-  if (guard) { guard.on('notification', onNotification); guard.on('pir', onGuardPir); }
+  // level or profiles changed (from the app or the web page): every screen shows the new matrix
+  const onGuardChanged = () => broadcast({ type: 'guard', guard: guard.state() });
+  if (guard) { guard.on('notification', onNotification); guard.on('pir', onGuardPir); guard.on('changed', onGuardChanged); }
 
   const pinger = setInterval(() => {
     for (const ws of wss.clients) {
@@ -636,7 +638,7 @@ function startApi({ port, htpasswd, library, version, neolink = null, guard = nu
         close: () => new Promise((r) => {
           clearInterval(pinger);
           library.off('event', onEvent);
-          if (guard) { guard.off('notification', onNotification); guard.off('pir', onGuardPir); }
+          if (guard) { guard.off('notification', onNotification); guard.off('pir', onGuardPir); guard.off('changed', onGuardChanged); }
           for (const ws of wss.clients) ws.terminate();
           for (const ws of liveSockets) ws.terminate();
           wss.close();
