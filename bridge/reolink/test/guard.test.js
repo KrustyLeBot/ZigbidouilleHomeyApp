@@ -183,3 +183,20 @@ test('test notification carries the latest event', () => {
   assert.equal(n.event.video, 'Floodlight/a.mp4');
   assert.equal(guard.test('nope'), null);
 });
+
+test('state survives a restart when a state file is given', () => {
+  const fs = require('fs');
+  const os = require('os');
+  const path = require('path');
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'rlb-state-')), 'guard.json');
+  const a = new Guard({ library: fakeLibrary(), neolink: null, stateFile: file });
+  a.update({ level: 'night', profiles: { Floodlight: { notify: 'always', pir: { disarmed: false, night: true, armed: true } } } });
+  const n = a.test('Floodlight');
+  const b = new Guard({ library: fakeLibrary(), neolink: null, stateFile: file });
+  assert.equal(b.level, 'night');
+  assert.ok(b.profilesAt);
+  assert.equal(b.profiles.get('Floodlight').notify, 'always');
+  assert.ok(b.seq >= n.seq);
+  // no state file: memory only, the app restores
+  assert.equal(new Guard({ library: fakeLibrary(), neolink: null }).profilesAt, null);
+});

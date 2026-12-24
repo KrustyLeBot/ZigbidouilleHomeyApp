@@ -46,6 +46,7 @@ services:
     volumes:
       - ${CAMERAS_DIR}:/cameras:ro
       - ./auth:/auth:ro
+      - ./data:/data # the alarm profiles and level (guard.json); create it owned by PUID:PGID
     ports:
       - "${API_PORT}:8686"
     mem_limit: 128m

@@ -254,8 +254,10 @@ that differ from what they should hold (waking them), leaving privacy mode befor
 after. A camera that does not answer is tried again every 10 minutes, and as soon as it sends a photo. A switch made by
 hand (web page, the app's live view) stays until the next change. The Homey app's PIR flow card no longer switches
 anything: a PIR request without a `User-Agent` (Homey's) is answered `{ "enabled": <as asked>, "ignored": true }`
-and the camera is left alone, so the PIR follows the alarm app only. Nothing is written to disk: the app sends its level and profiles again
-each time its event stream connects, and a camera already in the right state is not woken for it.
+and the camera is left alone, so the PIR follows the alarm app only. They are saved in `/data/guard.json` (level, profiles, open health alerts, last
+notification seq) when `./data` is mounted there, owned by `PUID:PGID`. Without that folder they live in memory, and
+the app sends its copy back on its next connection. Either way the app sends its level on each connection, and a
+camera already in the right state is not woken for it.
 
 **Notifications** (`notification` on the event websocket, and `GET /api/notifications?after=<seq>` for the ones
 missed while disconnected):
@@ -280,6 +282,7 @@ The web page has a "Tester la notification" button under each camera and in its 
 | `HTTP_PORT` | `8686` | |
 | `NEOLINK_URL` | none | e.g. `http://192.168.1.10:8655`; no live view without it |
 | `BRIDGE_USERNAME` / `BRIDGE_PASSWORD` | none | the login of the page and API, and neolink's admin account |
+| `STATE_FILE` | `/data/guard.json` | where the alarm profiles are kept; its folder must be mounted, else memory only |
 | `LOW_BATTERY` | `20` | percent: at or under it, a "low battery" notification |
 | `LOG_LEVEL` | `info` | `debug` for more |
 
