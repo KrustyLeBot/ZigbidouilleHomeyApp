@@ -185,14 +185,25 @@ class Guard extends EventEmitter {
     this.notify({ kind: 'motion', camera: event.camera, title: event.camera, text: `Mouvement détecté à ${clock(event.time)}`, event });
   }
 
-  // The "test" button: the camera's latest event, as a detection would send it.
-  test(camera) {
+  // The "test" buttons: each notification the app can receive, marked as a
+  // test. `kind`: motion (with the camera's latest event, as a detection),
+  // battery, unreachable. Changes nothing in the camera's health.
+  test(camera, kind = 'motion') {
     const info = this.library.camera(camera);
     if (!info) return null;
+    const h = this.health.get(camera) || {};
+    if (kind === 'battery') {
+      const pct = Number.isFinite(h.battery) ? h.battery : this.opts.lowBattery;
+      return this.notify({ kind: 'battery', test: true, camera, title: 'Batterie faible (test)', text: `${camera} : batterie à ${pct} %.`, battery: pct });
+    }
+    if (kind === 'unreachable') {
+      const since = h.lastContact ? ` Dernier contact : ${dayClock(h.lastContact)}.` : '';
+      return this.notify({ kind: 'unreachable', test: true, camera, title: 'Caméra injoignable (test)', text: `${camera} ne répond plus.${since}`, lastContact: h.lastContact || null });
+    }
     const event = info.latest || null;
     return this.notify({
-      kind: 'test', camera, title: `${camera} (test)`,
-      text: event ? 'Notification de test, avec le dernier clip' : 'Notification de test (aucun clip pour l’instant)',
+      kind: 'test', test: true, camera, title: `${camera} (test)`,
+      text: event ? 'Test de détection, avec le dernier clip' : 'Test de détection (aucun clip pour l’instant)',
       event,
     });
   }

@@ -415,9 +415,11 @@ function startApi({ port, htpasswd, library, version, neolink = null, guard = nu
     }
     let camera = '';
     try { camera = decodeURIComponent(url.pathname.split('/')[3]); } catch (err) { /* unknown below */ }
-    const n = guard.test(camera);
+    const kind = body.kind === undefined ? 'motion' : body.kind;
+    if (!['motion', 'battery', 'unreachable'].includes(kind)) return send(res, 400, { error: 'kind: motion|battery|unreachable' });
+    const n = guard.test(camera, kind);
     if (!n) return send(res, 404, { error: `unknown camera ${camera}` });
-    log.info('guard', `test notification for ${camera} sent by ${user}`);
+    log.info('guard', `test notification (${kind}) for ${camera} sent by ${user}`);
     return send(res, 200, notificationJson(n));
   };
 

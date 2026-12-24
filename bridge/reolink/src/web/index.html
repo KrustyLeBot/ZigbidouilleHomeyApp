@@ -60,14 +60,11 @@
   .live code { flex:1; min-width:0; overflow-wrap:anywhere; font-size:12px; }
   .profile { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin:8px 0 6px; }
   .profile .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; justify-content:space-between; }
-  .matrix { display:grid; grid-template-columns:minmax(110px, 1.4fr) repeat(4, minmax(56px, 1fr)); gap:6px; margin:10px 0; align-items:center; }
+  .matrix { display:grid; grid-template-columns:minmax(110px, 1.4fr) repeat(3, minmax(56px, 1fr)); gap:6px; margin:10px 0; align-items:center; }
   .matrix .colhead { font-size:11px; color:var(--muted); text-align:center; text-transform:uppercase; letter-spacing:.03em; }
-  .matrix .colhead.always { color:var(--accent); }
   .matrix .rowhead { font-weight:600; }
   .cell { height:34px; border-radius:8px; border:1px solid var(--line); background:var(--bg); color:var(--muted); font-size:13px; padding:0; }
   .cell.on { background:var(--accent); border-color:var(--accent); color:#fff; }
-  .cell.always.on { background:#0b7d7d; border-color:#0b7d7d; }
-  .cell.dim { opacity:.35; }
   .empty { text-align:center; color:var(--muted); padding:48px 0; }
 </style>
 </head>
@@ -144,32 +141,39 @@ async function showCameras() {
     if (c.health && c.health.reachable === false) pills.append(el('span', { class: 'pill off', title: c.health.error || '', text: 'Injoignable' }));
     const link = el('a', { href: '#/' + encodeURIComponent(c.id) }, shot,
       el('div', { class: 'info' }, el('b', { text: c.id }), el('span', { class: 'muted', text: c.events + ' événement' + (c.events > 1 ? 's' : '') + ' · ' + last }), pills));
-    grid.append(el('div', { class: 'camera' }, link, testRow(c.id)));
+    grid.append(el('div', { class: 'camera' }, link, testRow(c.id, hasBattery(c))));
   }
   view.append(grid);
 }
 
 // Sends the alarm app (Cerbere) a test notification with this camera's latest
 // clip, as a detection would: checks the photo shows and the tap opens the clip.
-function testRow(cameraId) {
-  const button = el('button', { type: 'button', text: 'Tester la notification' });
+// a camera with a battery: known from neolink's reading or the health check
+const hasBattery = (c) => (c.features && c.features.battery === true) || (c.battery !== null && c.battery !== undefined);
+
+function testRow(cameraId, battery) {
   const result = el('span', { class: 'muted' });
-  button.addEventListener('click', async () => {
-    button.disabled = true;
-    result.textContent = 'Envoi…';
-    try {
-      await command(cameraId, 'test', {});
-      result.textContent = 'Envoyée';
-    } catch (err) {
-      result.textContent = err.message;
-    } finally {
-      button.disabled = false;
-    }
+  const kinds = [['motion', 'Test détection'], ...(battery ? [['battery', 'Test batterie faible']] : []), ['unreachable', 'Test perte de connexion']];
+  const buttons = kinds.map(([kind, label]) => {
+    const button = el('button', { type: 'button', text: label });
+    button.addEventListener('click', async () => {
+      buttons.forEach((b) => { b.disabled = true; });
+      result.textContent = 'Envoi…';
+      try {
+        await command(cameraId, 'test', { kind });
+        result.textContent = 'Envoyée';
+      } catch (err) {
+        result.textContent = err.message;
+      } finally {
+        buttons.forEach((b) => { b.disabled = false; });
+      }
+    });
+    return button;
   });
-  return el('div', { class: 'actions' }, button, result);
+  return el('div', { class: 'actions', style: 'flex-wrap:wrap' }, ...buttons, result);
 }
 
-// ---- alarm profile: one row per switch, one column per alarm level, plus "always" ----
+// ---- alarm profile: one row per switch, one column per alarm level ----
 // Shared with the alarm app (Cerbere): both edit the same profile on the bridge,
 // which switches the camera itself when the alarm level changes.
 const LEVELS = [['disarmed', 'Désactivée'], ['night', 'Nuit'], ['armed', 'Activée']];
@@ -203,24 +207,20 @@ function profileBox(cameraId) {
   };
   const matrix = el('div', { class: 'matrix' }, el('span'));
   for (const [, label] of LEVELS) matrix.append(el('span', { class: 'colhead', text: label }));
-  matrix.append(el('span', { class: 'colhead always', text: 'Toujours' }));
   for (const [key, label] of rows) {
     matrix.append(el('span', { class: 'rowhead', text: label }));
     const cells = [];
     const paint = () => {
-      const always = profile[key] === 'always';
       const levels = asLevels(profile[key], key);
       LEVELS.forEach(([level], i) => {
-        cells[i].className = 'cell' + (levels[level] ? ' on' : '') + (always ? ' dim' : '');
+        cells[i].className = 'cell' + (levels[level] ? ' on' : '');
         cells[i].textContent = levels[level] ? 'Oui' : 'Non';
       });
-      cells[3].className = 'cell always' + (always ? ' on' : '');
-      cells[3].textContent = always ? 'Oui' : '—';
     };
     LEVELS.forEach(([level]) => {
       const cell = el('button', { type: 'button' });
       cell.addEventListener('click', () => {
-        const levels = { ...asLevels(profile[key] === 'always' ? null : profile[key], key) };
+        const levels = { ...asLevels(profile[key], key) };
         levels[level] = !levels[level];
         profile[key] = levels;
         paint(); save();
@@ -228,13 +228,6 @@ function profileBox(cameraId) {
       cells.push(cell);
       matrix.append(cell);
     });
-    const always = el('button', { type: 'button', title: 'Actif quel que soit l’état de l’alarme' });
-    always.addEventListener('click', () => {
-      profile[key] = profile[key] === 'always' ? { ...DEFAULTS[key] } : 'always';
-      paint(); save();
-    });
-    cells.push(always);
-    matrix.append(always);
     paint();
   }
   const h = cam.health;
@@ -246,7 +239,7 @@ function profileBox(cameraId) {
     el('div', { class: 'row' }, el('b', { text: 'Profil d’alarme' }), el('span', { class: 'muted', text: level })),
     matrix,
     el('div', { class: 'row' }, el('span', { class: 'muted', text: health }), status),
-    testRow(cameraId));
+    testRow(cameraId, features.battery === true || Boolean(h && h.battery !== null && h.battery !== undefined)));
 }
 
 // ---- one camera's timeline ----
