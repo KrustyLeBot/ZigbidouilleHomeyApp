@@ -93,6 +93,11 @@ Cloudflare checks them, the bridge never sees a difference.
 | `POST /api/cameras/<id>/pir` | `{ "enabled": true\|false }`: switch it, then read it back from the camera |
 | `GET /api/cameras/<id>/controls` | what the camera can do from its live view (pan/tilt, presets, light...) |
 | `POST /api/cameras/<id>/ptz\|light\|preset\|patrol\|guard` | one camera command (JSON body, see below) |
+| `GET /api/guard` | the alarm app's state: level, profiles, health of each camera (see below) |
+| `POST /api/guard` | `{ "level"?, "profiles"? }`: the alarm level and the cameras' profiles, from the alarm app |
+| `GET /api/notifications?after=<seq>` | `{ last, notifications: [notification] }`: those sent after `seq` (the last 100 are kept) |
+| `POST /api/cameras/<id>/test` | `{}`: sends a test notification with the camera's latest event |
+| `POST /api/health/check` | `{}` or `{ "camera": "<id>" }`: runs the health check now (answers `202` at once) |
 | `GET /api/log?limit=200` | the bridge's own log |
 | `WS /api/events` | `hello`, then `event` messages |
 
@@ -104,7 +109,10 @@ A **camera**:
   "live": true,                       // a live view is configured (NEOLINK_URL)
   "online": true, "asleep": true,     // neolink's view, null when neolink is off or does not know the camera
   "battery": 87, "charging": false,   // percent; null when unknown
-  "pir": { "enabled": true, "readAt": 1766180000000 } | null }   // last PIR read on the camera, see below
+  "pir": { "enabled": true, "readAt": 1766180000000 } | null,   // last PIR read on the camera, see below
+  "health": { "reachable": true, "lastContact": <ms>, "checkedAt": <ms>, "error": null } | null,   // null before the first check
+  "features": { "pir": true, "privacy": false, "battery": true } | null,   // what it can do, null until a check saw it
+  "profile": { "notify": ..., "pir": ..., "privacy": ... } | null }        // as the alarm app sent it
 ```
 
 An **event** (one detection: a photo, then its clip):
@@ -190,7 +198,60 @@ unavailable).
 { "type": "event", "phase": "clip",  "camera": "<id>", "event": {...} }   // the clip landed (same event id)
 ```
 
+```
+{ "type": "notification", "notification": notification }   // for the alarm app, see below
+```
+
+The `hello` message also carries `level` (null until the alarm app sent one) and `lastNotification` (a `seq`).
+
 A file is announced only once it has stopped growing, and nothing already on the disk at start-up is announced.
+
+## Alarm app: health, profiles, notifications
+
+For the alarm app (Cerbere), all on the LAN, nothing through a cloud.
+
+**Health check.** Two minutes after start-up, then every 3 hours, the bridge wakes each camera that neolink knows, one
+at a time, and reads its battery (when it has one) and what it can do. A camera that does not wake is tried again 5
+minutes later; still nothing, and it is *unreachable*: one notification, then nothing more until it answers again
+(a check, or a photo it sends), which sends one more. A battery at or under `LOW_BATTERY` % (20) and not charging
+sends one notification, and the next one only after it went back above that plus 5.
+
+**Profiles.** Each camera has three switches, each `"always"`, `"never"` or one boolean per alarm level
+`{ "disarmed", "night", "armed" }`, or left out (not managed: the bridge never touches it):
+
+```
+POST /api/guard
+{ "level": "disarmed" | "night" | "armed",
+  "profiles": { "<camera>": { "notify": "always",
+                              "pir": { "disarmed": false, "night": true, "armed": true },
+                              "privacy": "never" } } }
+```
+
+- `notify`: whether its detections send a notification (no profile: they do, unless the alarm is disarmed);
+- `pir`: its motion sensor;
+- `privacy`: its privacy mode (dark: no video, no detection), only on a camera that has one.
+
+Both fields are optional; `profiles` replaces all the previous ones. On each change the bridge switches the cameras
+that differ from what they should hold (waking them), leaving privacy mode before switching the PIR and entering it
+after. A camera that does not answer is tried again every 10 minutes, and as soon as it sends a photo. A switch made by
+hand (web page, the app's live view) stays until the next change. The Homey app's PIR flow card no longer switches
+anything: a PIR request without a `User-Agent` (Homey's) is answered `{ "enabled": <as asked>, "ignored": true }`
+and the camera is left alone, so the PIR follows the alarm app only. Nothing is written to disk: the app sends its level and profiles again
+each time its event stream connects, and a camera already in the right state is not woken for it.
+
+**Notifications** (`notification` on the event websocket, and `GET /api/notifications?after=<seq>` for the ones
+missed while disconnected):
+
+```
+{ "seq": 1797702735001,            // keeps growing, also across restarts
+  "time": <ms>, "kind": "motion" | "unreachable" | "reachable" | "battery" | "test",
+  "camera": "<id>", "title": "<id>", "text": "Mouvement détecté",
+  "event": event | null,           // motion and test: the photo, and the clip (null until it arrives: fetch the
+                                   // camera's events by event.id later)
+  "battery": 18, "lastContact": <ms> }   // battery / unreachable only
+```
+
+The web page has a "Tester la notification" button under each camera: a `test` notification with its latest clip.
 
 ## Settings
 
@@ -201,6 +262,7 @@ A file is announced only once it has stopped growing, and nothing already on the
 | `HTTP_PORT` | `8686` | |
 | `NEOLINK_URL` | none | e.g. `http://192.168.1.10:8655`; no live view without it |
 | `BRIDGE_USERNAME` / `BRIDGE_PASSWORD` | none | the login of the page and API, and neolink's admin account |
+| `LOW_BATTERY` | `20` | percent: at or under it, a "low battery" notification |
 | `LOG_LEVEL` | `info` | `debug` for more |
 
 ## Develop

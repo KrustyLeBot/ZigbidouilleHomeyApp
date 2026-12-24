@@ -23,6 +23,8 @@
   .cameras { display:grid; grid-template-columns:repeat(auto-fill, minmax(240px, 1fr)); gap:14px; }
   .camera { display:block; text-decoration:none; color:inherit; background:var(--card); border:1px solid var(--line); border-radius:10px; overflow:hidden; }
   .camera:hover { border-color:var(--accent); }
+  .camera > a { display:block; text-decoration:none; color:inherit; }
+  .camera .actions { display:flex; gap:8px; align-items:center; padding:0 12px 10px; }
   .camera .shot { aspect-ratio:16/9; background:var(--bg); display:block; width:100%; object-fit:cover; }
   .camera .info { padding:10px 12px; }
   .camera b { display:block; font-size:15px; }
@@ -126,11 +128,33 @@ async function showCameras() {
     if (c.battery !== null && c.battery !== undefined) pills.append(el('span', { class: 'pill', text: '🔋 ' + c.battery + ' %' + (c.charging ? ' ⚡' : '') }));
     // the PIR state as last read on the camera (reading it here would wake it)
     if (c.pir) pills.append(el('span', { class: 'pill ' + (c.pir.enabled ? 'on' : 'off'), title: 'Lu sur la caméra ' + ago(c.pir.readAt), text: c.pir.enabled ? 'PIR activé' : 'PIR désactivé' }));
-    const link = el('a', { class: 'camera', href: '#/' + encodeURIComponent(c.id) }, shot,
+    // the health check: a camera that stopped answering
+    if (c.health && c.health.reachable === false) pills.append(el('span', { class: 'pill off', title: c.health.error || '', text: 'Injoignable' }));
+    const link = el('a', { href: '#/' + encodeURIComponent(c.id) }, shot,
       el('div', { class: 'info' }, el('b', { text: c.id }), el('span', { class: 'muted', text: c.events + ' événement' + (c.events > 1 ? 's' : '') + ' · ' + last }), pills));
-    grid.append(link);
+    grid.append(el('div', { class: 'camera' }, link, testRow(c.id)));
   }
   view.append(grid);
+}
+
+// Sends the alarm app (Cerbere) a test notification with this camera's latest
+// clip, as a detection would: checks the photo shows and the tap opens the clip.
+function testRow(cameraId) {
+  const button = el('button', { type: 'button', text: 'Tester la notification' });
+  const result = el('span', { class: 'muted' });
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    result.textContent = 'Envoi…';
+    try {
+      await command(cameraId, 'test', {});
+      result.textContent = 'Envoyée';
+    } catch (err) {
+      result.textContent = err.message;
+    } finally {
+      button.disabled = false;
+    }
+  });
+  return el('div', { class: 'actions' }, button, result);
 }
 
 // ---- one camera's timeline ----

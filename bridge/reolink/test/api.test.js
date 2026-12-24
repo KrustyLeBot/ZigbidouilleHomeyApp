@@ -326,3 +326,55 @@ test('live: neolink admin created, state merged, stream relayed on websocket and
   fake.close();
   await api.close();
 });
+
+test('alarm app: level + profiles, test notification on the event stream, backlog', async () => {
+  const { Guard } = require('../src/guard');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rlb-guard-'));
+  const cams = path.join(root, 'cams');
+  fs.mkdirSync(path.join(cams, 'floodlight', '2026-12-19'), { recursive: true });
+  fs.writeFileSync(path.join(cams, 'floodlight', '2026-12-19', 'Camera_00_20261219065414.jpg'), 'JPEGDATA');
+  const library = new Library({ root: cams, settleMs: 0 });
+  library.poll(true);
+  library.primed = true;
+  const htFile = path.join(root, 'htpasswd');
+  fs.writeFileSync(htFile, `user:${bcrypt.hashSync('secret', 4)}\n`);
+  const guard = new Guard({ library });
+  const api = await startApi({ port: 0, htpasswd: new Htpasswd(htFile), library, version: 'test', guard });
+  const base = `http://127.0.0.1:${api.port}`;
+  const post = (p, body, headers = {}) => fetch(`${base}${p}`, {
+    method: 'POST', headers: { Authorization: AUTH, 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body),
+  });
+
+  assert.equal((await post('/api/guard', { level: 'away' })).status, 400);
+  assert.equal((await post('/api/guard', { level: 'armed' }, { Origin: 'https://evil.example' })).status, 403);
+  const ok = await post('/api/guard', { level: 'night', profiles: { floodlight: { notify: 'always', pir: { disarmed: false, night: true, armed: true } } } });
+  assert.equal(ok.status, 200);
+  const state = await ok.json();
+  assert.equal(state.level, 'night');
+  assert.deepEqual(state.cameras.floodlight.profile.notify, 'always');
+
+  const ws = new WebSocket(`ws://127.0.0.1:${api.port}/api/events`, { headers: { Authorization: AUTH } });
+  const messages = [];
+  ws.on('message', (d) => messages.push(JSON.parse(d.toString())));
+  await new Promise((r) => ws.once('open', r));
+  await sleep(50);
+  assert.equal(messages[0].type, 'hello');
+  assert.equal(messages[0].level, 'night');
+  const before = messages[0].lastNotification;
+
+  const sent = await post('/api/cameras/floodlight/test', {});
+  assert.equal(sent.status, 200);
+  await sleep(50);
+  const note = messages.find((m) => m.type === 'notification');
+  assert.equal(note.notification.kind, 'test');
+  assert.match(note.notification.event.photo, /^\/media\/floodlight\/.*\.jpg$/);
+  assert.equal((await post('/api/cameras/nope/test', {})).status, 404);
+
+  const backlog = await (await fetch(`${base}/api/notifications?after=${before}`, { headers: { Authorization: AUTH } })).json();
+  assert.equal(backlog.notifications.length, 1);
+  assert.equal(backlog.notifications[0].seq, note.notification.seq);
+  const cameras = await (await fetch(`${base}/api/cameras`, { headers: { Authorization: AUTH } })).json();
+  assert.deepEqual(cameras.cameras[0].profile.notify, 'always');
+  ws.close();
+  await api.close();
+});

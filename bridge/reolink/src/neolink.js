@@ -45,6 +45,17 @@ function findEnable(data) {
   return null;
 }
 
+// A field anywhere in neolink's XML-turned-JSON (BatteryInfo may be wrapped in a BatteryList).
+function findKey(data, key, depth = 0) {
+  if (!data || typeof data !== 'object' || depth > 4) return undefined;
+  if (key in data) return data[key];
+  for (const value of Object.values(data)) {
+    const found = findKey(value, key, depth + 1);
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
+
 class Neolink {
   constructor({ url, username, password, fetchImpl = fetch }) {
     this.url = url.replace(/\/+$/, '');
@@ -211,6 +222,68 @@ class Neolink {
       throw err;
     }
     return this.pir(camera);
+  }
+
+  // Privacy mode (the camera goes dark: no video, no detection): { on }.
+  // A camera without it answers 404 (neolink's "not supported").
+  async privacy(camera) {
+    const path = `/api/cameras/${encodeURIComponent(camera)}/privacy`;
+    const res = await this.awake(camera, () => this.request('GET', path));
+    if (res.status !== 200 || !res.data || typeof res.data.on !== 'boolean') {
+      const err = new Error((res.data && res.data.error) || `neolink HTTP ${res.status}`);
+      err.status = res.status;
+      throw err;
+    }
+    return { on: res.data.on };
+  }
+
+  async setPrivacy(camera, on) {
+    const path = `/api/cameras/${encodeURIComponent(camera)}/privacy`;
+    const res = await this.awake(camera, () => this.request('POST', path, { on }));
+    if (res.status !== 200) {
+      const err = new Error((res.data && res.data.error) || `neolink HTTP ${res.status}`);
+      err.status = res.status;
+      throw err;
+    }
+    return this.privacy(camera);
+  }
+
+  // The health check: wakes the camera (if it sleeps) and reads its battery and
+  // what it can do. Resolves { battery, charging, features } (battery null: the
+  // camera has none); rejects with status 503 when it does not wake, 404 when
+  // neolink does not know it.
+  async health(camera) {
+    const base = `/api/cameras/${encodeURIComponent(camera)}`;
+    const res = await this.awake(camera, () => this.request('GET', `${base}/battery`));
+    let battery = null;
+    let charging = null;
+    if (res.status === 200) {
+      const pct = findKey(res.data, 'batteryPercent');
+      battery = Number.isFinite(Number(pct)) ? Number(pct) : null;
+      const charge = findKey(res.data, 'chargeStatus');
+      charging = typeof charge === 'string' ? charge === 'charging' : null;
+    } else if (res.status === 404 && /unknown camera/i.test((res.data && res.data.error) || '')) {
+      const err = new Error(`neolink knows no camera "${camera}"`);
+      err.status = 404;
+      throw err;
+    } else if (res.status !== 404) {
+      const err = new Error((res.data && res.data.error) || `neolink HTTP ${res.status}`);
+      err.status = res.status === 504 ? 503 : res.status;
+      throw err;
+    }
+    let features = null;
+    const caps = await this.request('GET', `${base}/capabilities`).catch(() => null);
+    if (caps && caps.status === 200 && caps.data && caps.data.features) {
+      const f = caps.data.features;
+      features = { pir: Boolean(f.pir), privacy: Boolean(f.privacy), battery: Boolean(f.battery) };
+    }
+    if (battery === null && features && features.battery) {
+      // the live read failed but the camera has one: neolink's last pushed reading
+      this.statusCache = null;
+      const state = (await this.status()).get(camera);
+      if (state && state.battery !== null) { battery = state.battery; charging = state.charging; }
+    }
+    return { battery, charging, features };
   }
 
   // One camera command. `kind` and `body` were checked by the caller.
