@@ -8,7 +8,6 @@ const { ImouClient } = require('./lib/imou-client');
 const { rememberHost } = require('./lib/imou-account');
 const { getClient: getSomfyClient } = require('./lib/somfy-account');
 const petlibroBridge = require('./lib/petlibro-bridge');
-const reolinkBridge = require('./lib/reolink-bridge');
 
 // Every miIO vacuum driver. Listing them explicitly rather than hardcoding one:
 // the raw log used to reach only the X20+, so a paired Vacuum 5 recorded its
@@ -163,21 +162,6 @@ module.exports = {
     } catch (err) {
       return { ok: false, error: err.message };
     }
-  },
-
-  // Backs the "Test connection" button on the settings page's Reolink tab.
-  // Reads what was just saved, so the password never travels through the body.
-  async testReolink({ homey }) {
-    try {
-      const { cameras } = await reolinkBridge.request(homey, '/api/cameras');
-      return { ok: true, cameras: cameras.map((c) => ({ id: c.id, events: c.events })) };
-    } catch (err) {
-      return { ok: false, error: err.message };
-    }
-  },
-
-  async getReolinkLog({ homey }) {
-    return reolinkBridge.request(homey, '/api/log?limit=300');
   },
 
   // The bridge's log and raw MQTT capture, proxied so the settings page can

@@ -44,17 +44,6 @@
     "somfy_testing": "Connexion au cloud Somfy...",
     "somfy_test_ok": "Connecté — {{count}} site(s) visibles sur ce compte.",
     "somfy_test_fail": "Échec : ",
-    "tab_reolink": "Reolink",
-    "reolink_intro": "Adresse et login de reolink-bridge, le conteneur qui reçoit par FTP les photos et clips des caméras (bridge/reolink dans le dépôt ; installation dans son README). Même login que la page web du bridge (auth/htpasswd). À saisir une fois, puis appairer : l'écran d'appairage liste chaque caméra qui a envoyé un fichier au bridge. L'app n'envoie aucune notification : utilise le déclencheur « Mouvement détecté » et la carte de notification push de Homey avec son jeton Image.",
-    "reolink_url": "Adresse du bridge",
-    "reolink_username": "Nom d'utilisateur",
-    "reolink_password": "Mot de passe",
-    "reolink_save": "Enregistrer",
-    "reolink_saved": "Enregistré.",
-    "reolink_test": "Tester la connexion",
-    "reolink_testing": "Connexion au bridge...",
-    "reolink_test_ok": "Connecté — {{count}} caméra(s) connue(s) du bridge",
-    "reolink_test_fail": "Échec : ",
     "tab_petlibro": "Petlibro",
     "petlibro_intro": "Adresse et identifiants de petlibro-bridge, le conteneur qui remplace le cloud Petlibro pour les distributeurs (bridge/petlibro dans le dépôt ; installation dans le README). L'identifiant est l'un de ceux du fichier auth/htpasswd du pont. À régler une fois, puis appairer : l'écran d'appairage liste tous les distributeurs qui se sont connectés au pont.",
     "petlibro_url": "Adresse du pont",
@@ -109,15 +98,6 @@
   "kwh_meter": {
     "no_source": "Aucun appareil source n'est lié à ce compteur — supprime-le et réappaire-le.",
     "source_gone": "L'appareil suivi est indisponible ou a été supprimé. Le total en kWh est conservé, mais ne se met plus à jour."
-  },
-  "reolink": {
-    "not_configured": "Renseigne d'abord l'adresse, l'utilisateur et le mot de passe du bridge Reolink dans les réglages de l'app (onglet Reolink).",
-    "bad_login": "Le bridge a refusé l'utilisateur ou le mot de passe (Réglages > Reolink).",
-    "bridge_unreachable": "Bridge Reolink injoignable",
-    "no_camera": "Le bridge ne connaît encore aucune caméra. Règle l'envoi FTP de la caméra vers le serveur FTP du bridge (voir bridge/reolink/README.md), puis déclenche une détection.",
-    "locale": "fr-FR",
-    "motion_message": "Mouvement : __camera__ à __time__",
-    "pir_not_applied": "La caméra n'a pas pris le nouveau réglage de détection de mouvement."
   },
   "petlibro": {
     "not_configured": "Renseignez d'abord l'adresse, l'identifiant et le mot de passe du pont Petlibro dans les réglages de l'app (onglet Petlibro).",

@@ -75,7 +75,6 @@
       <button type="button" class="tab" data-panel="imou" id="t-tab-imou"></button>
       <button type="button" class="tab" data-panel="somfy" id="t-tab-somfy"></button>
       <button type="button" class="tab" data-panel="petlibro" id="t-tab-petlibro"></button>
-      <button type="button" class="tab" data-panel="reolink" id="t-tab-reolink"></button>
     </div>
 
     <!-- Log -->
@@ -165,29 +164,6 @@
       <div class="status" id="somfy-status"></div>
     </section>
 
-    <!-- Reolink bridge (bridge/reolink, a container on the LAN) -->
-    <section class="panel" id="panel-reolink">
-      <h2 id="t-reolink-title">Reolink</h2>
-      <p class="intro" id="t-reolink-intro"></p>
-      <div class="field">
-        <label for="reolink-url" id="t-reolink-url"></label>
-        <input type="text" id="reolink-url" autocomplete="off" placeholder="http://192.168.1.10:8686" />
-      </div>
-      <div class="field">
-        <label for="reolink-username" id="t-reolink-username"></label>
-        <input type="text" id="reolink-username" autocomplete="off" />
-      </div>
-      <div class="field">
-        <label for="reolink-password" id="t-reolink-password"></label>
-        <input type="password" id="reolink-password" autocomplete="off" />
-      </div>
-      <div class="actions">
-        <button type="button" class="primary" id="reolink-save"></button>
-        <button type="button" id="reolink-test"></button>
-      </div>
-      <div class="status" id="reolink-status"></div>
-    </section>
-
     <!-- Petlibro bridge (bridge/petlibro, a container on the LAN) -->
     <section class="panel" id="panel-petlibro">
       <h2 id="t-petlibro-title">Petlibro</h2>
@@ -247,10 +223,6 @@
           'petlibro-test': 'petlibro_test', 't-petlibro-tools': 'petlibro_tools',
           'petlibro-log-load': 'petlibro_log_load', 'petlibro-capture-load': 'petlibro_capture_load',
           'petlibro-copy': 'copy',
-          't-tab-reolink': 'tab_reolink', 't-reolink-intro': 'reolink_intro',
-          't-reolink-url': 'reolink_url', 't-reolink-username': 'reolink_username',
-          't-reolink-password': 'reolink_password', 'reolink-save': 'reolink_save',
-          'reolink-test': 'reolink_test',
         };
         for (const [id, key] of Object.entries(labels)) $(id).textContent = __(key);
 
@@ -513,44 +485,6 @@
           plOutEl.select();
           document.execCommand('copy');
           $('petlibro-copy').textContent = __('copied');
-        });
-
-        // --- Reolink bridge ---
-        // Address and login of reolink-bridge (the page that lists the clips).
-        // Same app-settings pattern as Petlibro.
-        const rlUrlEl = $('reolink-url');
-        const rlUserEl = $('reolink-username');
-        const rlPassEl = $('reolink-password');
-        const rlStatusEl = $('reolink-status');
-
-        Homey.get('reolink_url', (err, value) => { if (!err && value) rlUrlEl.value = value; });
-        Homey.get('reolink_username', (err, value) => { if (!err && value) rlUserEl.value = value; });
-        Homey.get('reolink_password', (err, value) => { if (!err && value) rlPassEl.value = value; });
-
-        $('reolink-save').addEventListener('click', () => {
-          Homey.set('reolink_url', rlUrlEl.value.trim(), () => {
-            Homey.set('reolink_username', rlUserEl.value.trim(), () => {
-              Homey.set('reolink_password', rlPassEl.value, (err) => {
-                rlStatusEl.className = 'status ' + (err ? 'error' : 'ok');
-                rlStatusEl.textContent = err ? (err.message || String(err)) : __('reolink_saved');
-              });
-            });
-          });
-        });
-
-        $('reolink-test').addEventListener('click', () => {
-          rlStatusEl.className = 'status busy';
-          rlStatusEl.textContent = __('reolink_testing');
-          Homey.api('POST', '/reolink/test', null, (err, result) => {
-            if (err || !result || !result.ok) {
-              rlStatusEl.className = 'status error';
-              rlStatusEl.textContent = __('reolink_test_fail') + ((result && result.error) || (err && err.message) || String(err));
-              return;
-            }
-            rlStatusEl.className = 'status ok';
-            rlStatusEl.textContent = __('reolink_test_ok').replace('{{count}}', result.cameras.length)
-              + (result.cameras.length ? ' — ' + result.cameras.map((c) => c.id).join(', ') : '');
-          });
         });
 
         load();
