@@ -44,17 +44,6 @@
     "somfy_testing": "Connecting to the Somfy cloud...",
     "somfy_test_ok": "Connected — {{count}} site(s) visible on this account.",
     "somfy_test_fail": "Failed: ",
-    "tab_reolink": "Reolink",
-    "reolink_intro": "Address and login of reolink-bridge, the container that receives the cameras' photos and clips by FTP (bridge/reolink in the repo; setup in its README). Same login as the bridge's web page (auth/htpasswd). Set this once, then pair: the pairing screen lists every camera that has sent the bridge a file. The app sends no notification itself: use the \"Motion detected\" flow trigger and Homey's push notification card with its Image token.",
-    "reolink_url": "Bridge address",
-    "reolink_username": "Username",
-    "reolink_password": "Password",
-    "reolink_save": "Save",
-    "reolink_saved": "Saved.",
-    "reolink_test": "Test connection",
-    "reolink_testing": "Connecting to the bridge...",
-    "reolink_test_ok": "Connected — {{count}} camera(s) known to the bridge",
-    "reolink_test_fail": "Failed: ",
     "tab_petlibro": "Petlibro",
     "petlibro_intro": "Address and login of petlibro-bridge, the container that replaces the Petlibro cloud for the feeders (bridge/petlibro in the repo; setup in the README). The login is one from the bridge's auth/htpasswd file. Set this once, then pair: the pairing screen lists every feeder that has connected to the bridge.",
     "petlibro_url": "Bridge address",
@@ -109,15 +98,6 @@
   "kwh_meter": {
     "no_source": "No source device is linked to this meter — remove and re-pair it.",
     "source_gone": "The tracked device is unavailable or was deleted. The kWh total is kept, but stops updating."
-  },
-  "reolink": {
-    "not_configured": "Set the Reolink bridge address, username and password in the app settings (Reolink tab) first.",
-    "bad_login": "The bridge refused the username or password (Settings > Reolink).",
-    "bridge_unreachable": "Reolink bridge unreachable",
-    "no_camera": "The bridge knows no camera yet. Set the camera's FTP upload to the bridge's FTP server (see bridge/reolink/README.md), then trigger a detection.",
-    "locale": "en-GB",
-    "motion_message": "Motion: __camera__ at __time__",
-    "pir_not_applied": "The camera did not take the new motion detection setting."
   },
   "petlibro": {
     "not_configured": "Set the Petlibro bridge address, username and password in the app settings (Petlibro tab) first.",
