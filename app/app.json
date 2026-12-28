@@ -2258,6 +2258,81 @@
           ]
         }
       ]
+    },
+    {
+      "id": "fulli-badge",
+      "name": {
+        "en": "Fulli toll badge",
+        "fr": "Badge Fulli"
+      },
+      "class": "other",
+      "connectivity": [
+        "cloud"
+      ],
+      "capabilities": [
+        "fulli_plate",
+        "fulli_vehicle"
+      ],
+      "platforms": [
+        "local"
+      ],
+      "pair": [
+        {
+          "id": "list_devices",
+          "template": "list_devices",
+          "navigation": {
+            "next": "add_devices"
+          }
+        },
+        {
+          "id": "add_devices",
+          "template": "add_devices"
+        }
+      ],
+      "images": {
+        "small": "/drivers/fulli-badge/assets/images/small.png",
+        "large": "/drivers/fulli-badge/assets/images/large.png",
+        "xlarge": "/drivers/fulli-badge/assets/images/xlarge.png"
+      },
+      "settings": [
+        {
+          "id": "plate_motorbike",
+          "type": "text",
+          "label": {
+            "en": "Motorbike plate",
+            "fr": "Plaque de la moto"
+          },
+          "value": ""
+        },
+        {
+          "id": "plate_car",
+          "type": "text",
+          "label": {
+            "en": "Car plate",
+            "fr": "Plaque de la voiture"
+          },
+          "value": ""
+        },
+        {
+          "id": "poll_interval",
+          "type": "number",
+          "label": {
+            "en": "Check interval (hours)",
+            "fr": "Intervalle de vérification (heures)"
+          },
+          "hint": {
+            "en": "How often the plate is read again from Fulli, in case it was changed on the website.",
+            "fr": "À quelle fréquence la plaque est relue chez Fulli, au cas où elle aurait été changée sur le site."
+          },
+          "value": 24,
+          "min": 1,
+          "max": 168,
+          "units": {
+            "en": "h",
+            "fr": "h"
+          }
+        }
+      ]
     }
   ],
   "brandColor": "#00A6A6",
@@ -2289,6 +2364,10 @@
     "testSomfy": {
       "method": "POST",
       "path": "/somfy/test"
+    },
+    "testFulli": {
+      "method": "POST",
+      "path": "/fulli/test"
     },
     "testPetlibro": {
       "method": "POST",
@@ -3172,6 +3251,43 @@
       "getable": false,
       "setable": true,
       "uiComponent": "button"
+    },
+    "fulli_plate": {
+      "type": "string",
+      "title": {
+        "en": "Current plate",
+        "fr": "Plaque actuelle"
+      },
+      "getable": true,
+      "setable": false,
+      "uiComponent": "sensor",
+      "icon": "/drivers/fulli-badge/assets/icon.svg"
+    },
+    "fulli_vehicle": {
+      "type": "enum",
+      "title": {
+        "en": "Vehicle",
+        "fr": "Véhicule"
+      },
+      "getable": true,
+      "setable": true,
+      "uiComponent": "picker",
+      "values": [
+        {
+          "id": "motorbike",
+          "title": {
+            "en": "Motorbike",
+            "fr": "Moto"
+          }
+        },
+        {
+          "id": "car",
+          "title": {
+            "en": "Car",
+            "fr": "Voiture"
+          }
+        }
+      ]
     }
   },
   "flow": {
@@ -4652,6 +4768,47 @@
             "filter": "driver_id=petkit-t4"
           }
         ]
+      },
+      {
+        "id": "fulli_plate_changed",
+        "title": {
+          "en": "The badge plate changed",
+          "fr": "La plaque du badge a changé"
+        },
+        "titleFormatted": {
+          "en": "The badge plate changed",
+          "fr": "La plaque du badge a changé"
+        },
+        "args": [
+          {
+            "name": "device",
+            "type": "device",
+            "filter": "driver_id=fulli-badge"
+          }
+        ],
+        "tokens": [
+          {
+            "name": "plate",
+            "type": "string",
+            "title": {
+              "en": "Plate",
+              "fr": "Plaque"
+            },
+            "example": "AA123BB"
+          },
+          {
+            "name": "vehicle",
+            "type": "string",
+            "title": {
+              "en": "Vehicle",
+              "fr": "Véhicule"
+            },
+            "example": {
+              "en": "Motorbike",
+              "fr": "Moto"
+            }
+          }
+        ]
       }
     ],
     "conditions": [
@@ -5275,6 +5432,44 @@
             "name": "device",
             "type": "device",
             "filter": "driver_id=petkit-t4"
+          }
+        ]
+      },
+      {
+        "id": "fulli_vehicle_is",
+        "title": {
+          "en": "The badge !{{is|is not}} set to a vehicle",
+          "fr": "Le badge !{{est|n'est pas}} sur un véhicule"
+        },
+        "titleFormatted": {
+          "en": "The badge !{{is|is not}} set to [[vehicle]]",
+          "fr": "Le badge !{{est|n'est pas}} sur [[vehicle]]"
+        },
+        "args": [
+          {
+            "name": "device",
+            "type": "device",
+            "filter": "driver_id=fulli-badge"
+          },
+          {
+            "name": "vehicle",
+            "type": "dropdown",
+            "values": [
+              {
+                "id": "motorbike",
+                "title": {
+                  "en": "Motorbike",
+                  "fr": "Moto"
+                }
+              },
+              {
+                "id": "car",
+                "title": {
+                  "en": "Car",
+                  "fr": "Voiture"
+                }
+              }
+            ]
           }
         ]
       }
@@ -6055,6 +6250,48 @@
             "name": "device",
             "type": "device",
             "filter": "driver_id=petkit-t4"
+          }
+        ]
+      },
+      {
+        "id": "fulli_set_vehicle",
+        "title": {
+          "en": "Set the badge plate",
+          "fr": "Changer la plaque du badge"
+        },
+        "titleFormatted": {
+          "en": "Set the badge to the plate of [[vehicle]]",
+          "fr": "Mettre le badge sur la plaque [[vehicle]]"
+        },
+        "hint": {
+          "en": "Changes the plate on the Fulli website, then reads it back. The flow fails if Fulli did not save it.",
+          "fr": "Change la plaque sur le site Fulli, puis la relit. Le flow échoue si Fulli ne l'a pas enregistrée."
+        },
+        "args": [
+          {
+            "name": "device",
+            "type": "device",
+            "filter": "driver_id=fulli-badge"
+          },
+          {
+            "name": "vehicle",
+            "type": "dropdown",
+            "values": [
+              {
+                "id": "motorbike",
+                "title": {
+                  "en": "Motorbike",
+                  "fr": "Moto"
+                }
+              },
+              {
+                "id": "car",
+                "title": {
+                  "en": "Car",
+                  "fr": "Voiture"
+                }
+              }
+            ]
           }
         ]
       }

@@ -13,13 +13,13 @@ cards and Insights — the same first-class experience a supported device gets.
 single app can host several at once. Today: **Zigbee** (via the Homey radio),
 **LAN** (miIO over UDP for the vacuums, local HTTP for the Devialet, and the
 Petlibro feeders through a small bridge container on the NAS) and
-**cloud** (the Imou cameras and the Somfy alarm, where no local protocol reaches
-the settings that matter). Matter or anything else can join later without
+**cloud** (the Imou cameras, the Somfy alarm and the Fulli toll badge, where no
+local protocol reaches the settings that matter). Matter or anything else can join later without
 restructuring anything — only the device layer differs, and the shared plumbing
 (logging, debugging, settings) is protocol-neutral.
 
 Everything runs **locally where the device allows it** — no vendor hub, no
-vendor cloud. The Imou cameras and the Somfy alarm are the exceptions, marked as
+vendor cloud. The Imou cameras, the Somfy alarm and the Fulli badge are the exceptions, marked as
 such below, and only because what they expose exists nowhere but the vendor's
 cloud. The Petlibro feeders are the one driver that needs something running
 next to Homey: **petlibro-bridge** (`bridge/petlibro`), a container that
@@ -39,8 +39,8 @@ identifiers are English; only the display names are translated.
   Zigbee. No raw frame parsing.
 - **One place to debug everything** — the app settings hold a persisted log
   shared by every driver (filterable per device), a **Zigbee dump** of endpoints
-  and clusters, the vacuums' **raw miIO trace**, the cloud credentials for Imou
-  and Somfy (each with a *Test* button), and a **verbose logging** switch that
+  and clusters, the vacuums' **raw miIO trace**, the cloud credentials for Imou,
+  Somfy and Fulli (each with a *Test* button), and a **verbose logging** switch that
   applies to all protocols at once.
 
 ## Supported devices
@@ -60,6 +60,7 @@ identifiers are English; only the display names are translated.
 | kWh meter (virtual) — tracks any other device's `measure_power` | `kwh-meter` | LAN (Homey's own local API) |
 | Petlibro One RFID Smart Feeder (`PLAF301`) | `petlibro-plaf301` | LAN (MQTT, via `bridge/petlibro`) |
 | Petkit Pura Max 2 (T4) litter box, reflashed with ESPHome | `petkit-t4` | LAN (ESPHome web API) |
+| Fulli toll badge (France) | `fulli-badge` | cloud |
 
 The Zigbee identity, MIoT field map or API surface of every one of them is
 written down in [docs/fingerprints.md](docs/fingerprints.md) — including the
@@ -441,6 +442,25 @@ constrained the same way, so the panel and the full reverse search both stay
 permanently expanded — see the height comment in `public/index.html` for why
 that specifically matters here.
 
+### Fulli toll badge (`fulli-badge`) · cloud
+
+One toll badge used on two vehicles, while Fulli links it to a single licence
+plate — which starts to matter where gantries read plates. The device shows the
+**current plate** and a **Motorbike / Car picker** that changes it on the Fulli
+customer area. Flow cards: *Set the badge plate* (action), *The badge is set to*
+(condition), *The badge plate changed* (trigger) — a webhook or a phone shortcut
+starts a flow, which runs the action.
+
+Setup: customer number and password in **Settings → Fulli**, then pair, then type
+the two plates in the device settings (the current one is prefilled as the
+motorbike's).
+
+Fulli has no public API, so [lib/fulli-client.js](app/lib/fulli-client.js) plays
+the website's own forms. After each change the page is read again: the card only
+succeeds when Fulli shows the new plate. How long the toll gantries take to know
+about it is **not known**. A refused password is never sent twice on its own, and
+if Fulli ever turns its bot check on, the driver stops and says so.
+
 ### kWh meter (virtual) (`kwh-meter`) · LAN (Homey's own local API)
 
 Not a physical device — this driver pairs a *virtual* meter to any other
@@ -632,8 +652,9 @@ shared plumbing — logging, verbose switch, settings — is the same.
 - For the Petlibro feeders, a NAS (or any always-on Docker host) running
   `bridge/petlibro` and a DNS server able to rewrite one name (AdGuard Home).
 - For the cloud drivers, credentials entered in the app settings before pairing:
-  an Imou Open Platform app id/secret for the cameras, and a Somfy Protect
-  account for the alarm (a Guest-role secondary one, see above).
+  an Imou Open Platform app id/secret for the cameras, a Somfy Protect
+  account for the alarm (a Guest-role secondary one, see above), and the
+  customer number and password of the Fulli customer area for the toll badge.
 - Node >= 24 for the Homey CLI 4.x (see [INSTALL.md](INSTALL.md) for the Node/CLI
   version trap).
 
@@ -651,9 +672,9 @@ homey app install
 Then pair: **Devices → + → Zigbidouille → (your driver)**, and follow the
 pairing instructions to put the device in join mode.
 
-The vacuums ask for their IP and miIO token during pairing. The Imou and Somfy
-drivers instead read shared credentials from the app settings, so fill in
-**Settings → Imou** / **Settings → Somfy** (each has a *Test* button) *before*
+The vacuums ask for their IP and miIO token during pairing. The Imou, Somfy
+and Fulli drivers instead read shared credentials from the app settings, so fill in
+**Settings → Imou** / **Somfy** / **Fulli** (each has a *Test* button) *before*
 pairing — their pairing screen lists the devices found on the account.
 
 ## Project layout
@@ -692,6 +713,8 @@ app/                       the Homey app
     petlibro-bridge.js     HTTP + event websocket to petlibro-bridge, shared by the feeders
     petlibro-feeder-device.js  the feeder device — capabilities, triggers, settings <-> schedule
     esphome-web-client.js  ESPHome web_server v3 client: REST commands + /events stream (any ESPHome device)
+    fulli-client.js        plays the Fulli website's sign-in and plate forms (no API exists)
+    fulli-account.js       shared credentials + error messages
     petkit-t4-device.js    the Petkit litter box on our ESPHome firmware — state, one alert card, settings sync
   drivers/
     co-hs720es/            Heiman HS-720ES CO detector          — zigbee
@@ -707,8 +730,10 @@ app/                       the Homey app
     kwh-meter/             virtual kWh meter, tracks another device's measure_power — lan (Homey's own local API)
     petlibro-plaf301/      Petlibro One RFID feeder             — lan (via bridge/petlibro)
     petkit-t4/             Petkit Pura Max 2 on ESPHome         — lan (ESPHome web API)
+    fulli-badge/           Fulli toll badge, switches its plate — cloud
   locales/                 en.json / fr.json
-  settings/                6 tabs: log · Zigbee dump · raw miIO log · Imou · Somfy · Petlibro
+  settings/                7 tabs: log · Zigbee dump · raw miIO log · Imou · Somfy · Petlibro · Fulli
+  test/                    node --test, no Homey needed (Fulli client against a fake site)
   widgets/
     shelly-energy/         dashboard widget — today's imported kWh for any meter_power device, one figure
     somfy-alarm/           dashboard widget — 3-wedge alarm dial, tap to arm/disarm

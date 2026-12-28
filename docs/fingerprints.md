@@ -942,3 +942,27 @@ and battery: not decoded.
 Ours: SN `…T4…` (2025-09), stock firmware v1.652. Stock features the fork does
 not cover: K3 liquid/battery, cleaning variants (deep clean, waste saving,
 waste covering, continuous rotation), multi-pet beyond weight ranges.
+
+## Fulli toll badge (driver `fulli-badge`)
+
+> No API: the customer area is a Drupal site, sign-in is Keycloak. Observed live
+> 2026-12-28 in a browser.
+
+| Step | Request |
+|---|---|
+| Start | `GET https://www.fulli.com/customer/login` → 302 to `sso.aprr.fr` (realm `Clients`) |
+| Customer number | `POST` the `kc-form-identifier` form, field `identifier` |
+| Password | `POST` the `kc-pass-form` form, field `password` → redirects back to fulli.com |
+| Read | `GET /customer-space/registration-plate`, one form per badge |
+| Write | `POST` the same URL with every field of that form |
+
+- Plate form fields: `hidden_product_number` (the badge), `plate_element[registration]`,
+  `plate_element[registration_country]` (`250` = France), `op`, `form_build_id`,
+  `form_id`, `form_token`. The tokens change on every page load, so always submit
+  the form that was just read.
+- Signed out, the plate page redirects through `/customer/logout` to the home page
+  with a 200: **no plate form** is the only sign that the session is gone.
+- Both sign-in pages load the FriendlyCaptcha script, but neither contained its
+  widget. Signing in with an e-mail address sends a code; the customer number does not.
+- Not observed yet: the redirects after the password, the session's lifetime, and an
+  account with several badges.

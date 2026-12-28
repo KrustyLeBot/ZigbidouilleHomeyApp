@@ -31,6 +31,16 @@ class ZigbidouilleApp extends Homey.App {
     this.registerFingerbotFlows();
     this.registerPetlibroFlows();
     this.registerPetkitFlows();
+    this.registerFulliFlows();
+  }
+
+  // Fulli toll badge (drivers/fulli-badge): switch its plate between two
+  // vehicles. The trigger fires from the device.
+  registerFulliFlows() {
+    this.homey.flow.getActionCard('fulli_set_vehicle')
+      .registerRunListener(({ device, vehicle }) => device.setVehicle(vehicle));
+    this.homey.flow.getConditionCard('fulli_vehicle_is')
+      .registerRunListener(({ device, vehicle }) => device.getCapabilityValue('fulli_vehicle') === vehicle);
   }
 
   // Petkit Pura Max 2 on our ESPHome firmware (drivers/petkit-t4). Its

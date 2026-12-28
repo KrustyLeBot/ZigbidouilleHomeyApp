@@ -57,7 +57,17 @@
     "petlibro_test_fail": "Failed: ",
     "petlibro_tools": "The bridge's own log, and its raw MQTT capture (every message to and from the feeders) — to decode what the feeder does that this app does not understand yet.",
     "petlibro_log_load": "Bridge log",
-    "petlibro_capture_load": "MQTT capture"
+    "petlibro_capture_load": "MQTT capture",
+    "tab_fulli": "Fulli",
+    "fulli_intro": "Login of your Fulli customer area (toll badge). It is kept on this Homey and only sent to the Fulli sign-in page. Save it, test it, then add the badge: Devices → + → Zigbidouille → Fulli toll badge. The two plates are in the badge's own settings.",
+    "fulli_username": "Customer number",
+    "fulli_password": "Password",
+    "fulli_save": "Save",
+    "fulli_saved": "Saved.",
+    "fulli_test": "Test connection",
+    "fulli_testing": "Signing in to Fulli...",
+    "fulli_test_ok": "Connected — {{count}} badge(s) on this account.",
+    "fulli_test_fail": "Failed: "
   },
   "unreachable": "Robot not responding",
   "pair": {
@@ -143,5 +153,26 @@
     },
     "too_many_times": "At most 6 scheduled times.",
     "visit_message": "__pet__ used the litter box (__weight__ kg, __minutes__ min)."
+  },
+  "fulli": {
+    "not_configured": "Enter your Fulli customer number and password in the app settings (Fulli tab) first.",
+    "badge": "Fulli badge",
+    "vehicles": {
+      "motorbike": "Motorbike",
+      "car": "Car"
+    },
+    "errors": {
+      "BAD_CREDENTIALS": "Fulli refused the customer number or password.",
+      "CAPTCHA": "Fulli asks for a bot check, so automatic sign-in is not possible.",
+      "LOGIN_STEP": "Fulli changed or added a sign-in step.",
+      "NO_BADGE": "Badge not found on the Fulli account.",
+      "NOT_SAVED": "Fulli did not save the new plate.",
+      "MISSING_PLATE": "Enter this plate in the device settings.",
+      "INVALID_PLATE": "Invalid plate.",
+      "UNEXPECTED_HOST": "Fulli redirected to an unexpected site.",
+      "HTTP": "The Fulli website returned an error.",
+      "TIMEOUT": "The Fulli website is not answering.",
+      "NETWORK": "The Fulli website cannot be reached."
+    }
   }
 }

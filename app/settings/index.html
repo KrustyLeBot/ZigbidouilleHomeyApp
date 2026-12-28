@@ -75,6 +75,7 @@
       <button type="button" class="tab" data-panel="imou" id="t-tab-imou"></button>
       <button type="button" class="tab" data-panel="somfy" id="t-tab-somfy"></button>
       <button type="button" class="tab" data-panel="petlibro" id="t-tab-petlibro"></button>
+      <button type="button" class="tab" data-panel="fulli" id="t-tab-fulli"></button>
     </div>
 
     <!-- Log -->
@@ -195,6 +196,25 @@
       <textarea id="petlibro-out" readonly></textarea>
     </section>
 
+    <!-- Fulli toll badge credentials -->
+    <section class="panel" id="panel-fulli">
+      <h2 id="t-fulli-title">Fulli</h2>
+      <p class="intro" id="t-fulli-intro"></p>
+      <div class="field">
+        <label for="fulli-username" id="t-fulli-username"></label>
+        <input type="text" id="fulli-username" inputmode="numeric" autocomplete="off" placeholder="250…" />
+      </div>
+      <div class="field">
+        <label for="fulli-password" id="t-fulli-password"></label>
+        <input type="password" id="fulli-password" autocomplete="off" />
+      </div>
+      <div class="row">
+        <button type="button" class="primary" id="fulli-save"></button>
+        <button type="button" id="fulli-test"></button>
+      </div>
+      <div class="status" id="fulli-status"></div>
+    </section>
+
     <script type="text/javascript">
       function onHomeyReady(Homey) {
         const __ = (k) => Homey.__('settings.' + k);
@@ -223,6 +243,9 @@
           'petlibro-test': 'petlibro_test', 't-petlibro-tools': 'petlibro_tools',
           'petlibro-log-load': 'petlibro_log_load', 'petlibro-capture-load': 'petlibro_capture_load',
           'petlibro-copy': 'copy',
+          't-tab-fulli': 'tab_fulli', 't-fulli-intro': 'fulli_intro',
+          't-fulli-username': 'fulli_username', 't-fulli-password': 'fulli_password',
+          'fulli-save': 'fulli_save', 'fulli-test': 'fulli_test',
         };
         for (const [id, key] of Object.entries(labels)) $(id).textContent = __(key);
 
@@ -485,6 +508,39 @@
           plOutEl.select();
           document.execCommand('copy');
           $('petlibro-copy').textContent = __('copied');
+        });
+
+        // --- Fulli toll badge credentials ---
+        // Same app-settings pattern as Somfy: set once, then pairing is a picker
+        // over the badges of the account.
+        const fulliUserEl = $('fulli-username');
+        const fulliPassEl = $('fulli-password');
+        const fulliStatusEl = $('fulli-status');
+
+        Homey.get('fulli_username', (err, value) => { if (!err && value) fulliUserEl.value = value; });
+        Homey.get('fulli_password', (err, value) => { if (!err && value) fulliPassEl.value = value; });
+
+        $('fulli-save').addEventListener('click', () => {
+          Homey.set('fulli_username', fulliUserEl.value.trim(), () => {
+            Homey.set('fulli_password', fulliPassEl.value, (err) => {
+              fulliStatusEl.className = 'status ' + (err ? 'error' : 'ok');
+              fulliStatusEl.textContent = err ? (err.message || String(err)) : __('fulli_saved');
+            });
+          });
+        });
+
+        $('fulli-test').addEventListener('click', () => {
+          fulliStatusEl.className = 'status busy';
+          fulliStatusEl.textContent = __('fulli_testing');
+          Homey.api('POST', '/fulli/test', null, (err, result) => {
+            if (err || !result || !result.ok) {
+              fulliStatusEl.className = 'status error';
+              fulliStatusEl.textContent = __('fulli_test_fail') + ((result && result.error) || (err && err.message) || String(err));
+              return;
+            }
+            fulliStatusEl.className = 'status ok';
+            fulliStatusEl.textContent = __('fulli_test_ok').replace('{{count}}', result.count);
+          });
         });
 
         load();

@@ -145,7 +145,7 @@ Both live in the app's settings page, so nothing needs the CLI:
 
 The settings page has tabs: **Log**, **Zigbee**, **Vacuum (miIO)**, **Imou**,
 **Somfy**, **Petlibro** (bridge address/login, plus the bridge's own log and raw
-MQTT capture).
+MQTT capture), **Fulli**.
 
 - **Verbose logging** (checkbox, Log tab) — turns on the breadcrumbs:
   `debugNote()` on Zigbee devices, `errlog.debug()` anywhere else. Off by

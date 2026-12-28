@@ -7,6 +7,7 @@ const errlog = require('./lib/errlog');
 const { ImouClient } = require('./lib/imou-client');
 const { rememberHost } = require('./lib/imou-account');
 const { getClient: getSomfyClient } = require('./lib/somfy-account');
+const { getClient: getFulliClient, describe: describeFulli } = require('./lib/fulli-account');
 const petlibroBridge = require('./lib/petlibro-bridge');
 
 // Every miIO vacuum driver. Listing them explicitly rather than hardcoding one:
@@ -145,6 +146,21 @@ module.exports = {
       return { ok: true, count: sites.length };
     } catch (err) {
       return { ok: false, error: err.message };
+    }
+  },
+
+  // Backs the "Test connection" button on the settings page's Fulli tab. Same
+  // rule as testSomfy. `retry` because pressing the button is the user asking
+  // for a new attempt, even after a refused password.
+  async testFulli({ homey }) {
+    const api = getFulliClient(homey, { retry: true });
+    if (!api) return { ok: false, error: homey.__('fulli.not_configured') };
+
+    try {
+      const badges = await api.getBadges();
+      return { ok: true, count: badges.length };
+    } catch (err) {
+      return { ok: false, error: describeFulli(homey, err) };
     }
   },
 

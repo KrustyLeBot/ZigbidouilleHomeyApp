@@ -57,7 +57,17 @@
     "petlibro_test_fail": "Échec : ",
     "petlibro_tools": "Le journal du pont, et sa capture MQTT brute (chaque message échangé avec les distributeurs) — pour décoder ce que fait le distributeur et que cette app ne comprend pas encore.",
     "petlibro_log_load": "Journal du pont",
-    "petlibro_capture_load": "Capture MQTT"
+    "petlibro_capture_load": "Capture MQTT",
+    "tab_fulli": "Fulli",
+    "fulli_intro": "Identifiants de ton espace client Fulli (badge de télépéage). Ils restent sur ce Homey et ne sont envoyés qu'à la page de connexion Fulli. Enregistre, teste, puis ajoute le badge : Appareils → + → Zigbidouille → Badge Fulli. Les deux plaques se règlent dans les réglages du badge.",
+    "fulli_username": "Numéro client",
+    "fulli_password": "Mot de passe",
+    "fulli_save": "Enregistrer",
+    "fulli_saved": "Enregistré.",
+    "fulli_test": "Tester la connexion",
+    "fulli_testing": "Connexion à Fulli...",
+    "fulli_test_ok": "Connecté — {{count}} badge(s) sur ce compte.",
+    "fulli_test_fail": "Échec : "
   },
   "unreachable": "Le robot ne répond pas",
   "pair": {
@@ -143,5 +153,26 @@
     },
     "too_many_times": "6 horaires programmés au maximum.",
     "visit_message": "__pet__ est passé dans la litière (__weight__ kg, __minutes__ min)."
+  },
+  "fulli": {
+    "not_configured": "Renseigne d'abord ton numéro client et ton mot de passe Fulli dans les réglages de l'app (onglet Fulli).",
+    "badge": "Badge Fulli",
+    "vehicles": {
+      "motorbike": "Moto",
+      "car": "Voiture"
+    },
+    "errors": {
+      "BAD_CREDENTIALS": "Numéro client ou mot de passe refusé par Fulli.",
+      "CAPTCHA": "Fulli demande une vérification anti-robot, la connexion automatique est impossible.",
+      "LOGIN_STEP": "Fulli a changé ou ajouté une étape de connexion.",
+      "NO_BADGE": "Badge introuvable sur le compte Fulli.",
+      "NOT_SAVED": "Fulli n'a pas enregistré la nouvelle plaque.",
+      "MISSING_PLATE": "Renseigne cette plaque dans les réglages de l'appareil.",
+      "INVALID_PLATE": "Plaque invalide.",
+      "UNEXPECTED_HOST": "Fulli a renvoyé vers un site inattendu.",
+      "HTTP": "Le site Fulli a renvoyé une erreur.",
+      "TIMEOUT": "Le site Fulli ne répond pas.",
+      "NETWORK": "Impossible de joindre le site Fulli."
+    }
   }
 }
