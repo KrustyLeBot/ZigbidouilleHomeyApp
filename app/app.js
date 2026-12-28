@@ -210,7 +210,7 @@ class ZigbidouilleApp extends Homey.App {
   registerSomfyFlows() {
     this.homey.flow
       .getConditionCard('somfy_state_is')
-      .registerRunListener(({ device, state }) => device.getCapabilityValue('homealarm_state') === state);
+      .registerRunListener(({ device, level }) => device.getCapabilityValue('homealarm_state') === level);
 
     this.homey.flow
       .getConditionCard('somfy_is_triggered')
