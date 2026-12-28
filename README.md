@@ -386,17 +386,25 @@ reverse-engineered by the community — worth knowing, since that is not
 something to put in charge of a physical security system without understanding
 what it rides on.
 
-Use a **secondary account with the Guest role**, created for this purpose, in
-**Settings → Somfy** — never the login that guards your front door. Guest is
-enough for everything this driver does, including arming and disarming (Somfy
-intends it to: guests need to switch the alarm off when they come in). What it
-cannot do is remove devices, change the site configuration or manage users,
-which is the real reason to prefer it over an "owner" secondary account.
+Use a **secondary account** created for this purpose, in **Settings → Somfy** —
+never the login that guards your front door. A **Guest** can read the state, arm
+and disarm (Somfy intends it to: guests need to switch the alarm off when they
+come in) and cannot remove devices, change the site configuration or manage
+users, but most likely never hears the alarm go off. An **Owner** hears it, and
+can do all the rest.
 
 State arrives over Somfy's own **websocket** in about a second; the 15-minute
 poll is a resync safety net for a dropped message, not the mechanism. A write
 from Homey updates the tile optimistically and is normally confirmed by the
 same websocket a second or two later.
+
+**When the alarm goes off** (intrusion, smoke, SOS), the *Alarm was triggered* card
+(`somfy_alarm_triggered`) carries a **Text** tag, a ready-made sentence for a push
+notification ("Intrusion détectée : Salon (détecteur de mouvement), à 14:32"), plus
+**Type** and **Sensor** on their own. Homey's standard "generic alarm" card still
+fires but has no tag. Somfy most likely sends these events to **owner** accounts and
+not to guests (see [fingerprints](docs/fingerprints.md)): with a Guest account, only
+arm / disarm / night mode arrive.
 
 **Dashboard widget** — "Somfy alarm" (`app/widgets/somfy-alarm`) is the phone
 app's dial, on a Homey dashboard: a ring cut into three wedges — **away** at the
@@ -707,6 +715,7 @@ app/                       the Homey app
     somfy-client.js        unofficial Somfy Protect HTTPS client (OAuth, GET /v3/site)
     somfy-account.js       shared credentials + persisted token
     somfy-events.js        the Somfy websocket: live events, ping, backoff
+    somfy-alarm-events.js  reads the alarm.* messages, writes the notification text
     somfy-alarm-device.js  the alarm device — reports state and can arm/disarm/night-mode it
     kwh-meter-account.js   shared HomeyAPI instance + device-deleted fan-out
     kwh-meter-device.js    the virtual meter — ZOH integration, monotonic meter_power

@@ -20,6 +20,7 @@
 const WebSocket = require('ws');
 const errlog = require('./errlog');
 const { getClient } = require('./somfy-account');
+const { parseAlarm } = require('./somfy-alarm-events');
 
 const HOST = 'wss://websocket.myfox.io/events/websocket';
 
@@ -193,21 +194,20 @@ async function handleMessage(message) {
       dispatch(siteId, { type: 'security_level', level: message.security_level });
       break;
 
-    // trespass = a sensor tripped while armed; panic = the SOS button.
-    case 'alarm.trespass':
-    case 'alarm.panic':
-      dispatch(siteId, { type: 'alarm', triggered: true });
-      break;
-
-    case 'alarm.end':
-      dispatch(siteId, { type: 'alarm', triggered: false });
-      break;
-
-    default:
+    default: {
+      if (key.startsWith('alarm.')) {
+        // Rare, and the one thing worth proving after the fact: logged even
+        // when the key is not one parseAlarm knows.
+        errlog.info('Somfy events', `${key} received (device_type="${message.device_type || ''}")`);
+        const alarm = parseAlarm(message);
+        if (alarm) dispatch(siteId, alarm);
+        break;
+      }
       // Every other key (video.*, device.*, presence_*) belongs to hardware
       // this app does not adopt. Ignored rather than logged: the stream is
       // chatty and this is not a debugging tool.
       break;
+    }
   }
 }
 

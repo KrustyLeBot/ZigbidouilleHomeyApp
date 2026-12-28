@@ -4076,14 +4076,43 @@
           "fr": "[[device]] s'est déclenchée"
         },
         "hint": {
-          "en": "The siren/panic status reported by Somfy became active.",
-          "fr": "Le statut sirène/panique remonté par Somfy est devenu actif."
+          "en": "Intrusion, smoke or SOS. The Text tag is a ready-made sentence for a notification: what, which sensor, when.",
+          "fr": "Intrusion, fumée ou SOS. La variable Texte est une phrase prête pour une notification : quoi, quel capteur, à quelle heure."
         },
         "args": [
           {
             "name": "device",
             "type": "device",
             "filter": "capabilities=alarm_generic"
+          }
+        ],
+        "tokens": [
+          {
+            "name": "text",
+            "type": "string",
+            "title": {
+              "en": "Text",
+              "fr": "Texte"
+            },
+            "example": "Intrusion détectée : Salon (détecteur de mouvement), à 14:32"
+          },
+          {
+            "name": "type",
+            "type": "string",
+            "title": {
+              "en": "Type",
+              "fr": "Type"
+            },
+            "example": "Intrusion"
+          },
+          {
+            "name": "sensor",
+            "type": "string",
+            "title": {
+              "en": "Sensor",
+              "fr": "Capteur"
+            },
+            "example": "Salon"
           }
         ]
       },

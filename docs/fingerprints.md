@@ -701,6 +701,15 @@ That is the reason to prefer it — leaked Guest credentials cannot dismantle
 the installation or lock the owner out, even though they could arm or disarm
 it. Least-privilege for *this* integration, not a guarantee of harmlessness.
 
+**A Guest most likely never receives the alarm events.** Every pushed message
+lists the profiles it is for. In the samples kept in SomfyProtect2MQTT's source,
+`security.level.change` is for `owner, admin, guest, kid`, while
+`alarm.trespass`, `alarm.panic`, `alarm.domestic.fire` and `alarm.end` are for
+`owner, admin, custom, family, neighbor`: no `guest`. It fits what was seen on
+2026-12-28 (state changes arrive, a real alarm did not), but has not been proven
+live. To be told when the alarm goes off, the account has to be an owner, at the
+price of the restriction above. The Log tab shows every `alarm.*` key received.
+
 Do not write "a Guest account cannot arm or disarm" anywhere: it is false, and
 believing it would misjudge the blast radius of a leaked credential.
 
@@ -746,8 +755,9 @@ event without it and the failure would have been silent (state only refreshing
 at the fallback poll).
 
 Event keys this app acts on: `security.level.change` (carries
-`security_level` directly), `alarm.trespass` / `alarm.panic` (triggered),
-`alarm.end` (cleared). Everything else on the stream is video/device/presence
+`security_level` directly), `alarm.trespass` / `alarm.panic` /
+`alarm.domestic.fire` (triggered), `alarm.end` / `alarm.domestic.fire.end`
+(cleared). Everything else on the stream is video/device/presence
 traffic for hardware not adopted here.
 
 Timings taken from SomfyProtect2MQTT rather than guessed: ping every 15s,

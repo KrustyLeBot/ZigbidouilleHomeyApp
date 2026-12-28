@@ -21,6 +21,9 @@ const Homey = require('homey');
 const errlog = require('./errlog');
 const { getClient } = require('./somfy-account');
 const { subscribe, unsubscribe, isConnected } = require('./somfy-events');
+const {
+  kindLabel, typeLabel, alarmText, deviceName,
+} = require('./somfy-alarm-events');
 
 // Slow on purpose. With the websocket carrying every real change, polling more
 // often buys nothing and just leans on someone else's unofficial API — and the
@@ -29,6 +32,7 @@ const { subscribe, unsubscribe, isConnected } = require('./somfy-events');
 // hit. 15 minutes is a resync, not a refresh rate.
 const DEFAULT_POLL_SECONDS = 900;
 const FAILURES_BEFORE_UNAVAILABLE = 3;
+const SENSOR_NAME_TIMEOUT = 5000;
 
 // Somfy's security_level -> Homey's standard homealarm_state enum. Different
 // strings for the same three states (confirmed live 2026-08-08: Somfy's
@@ -62,6 +66,8 @@ class SomfyAlarmDevice extends Homey.Device {
     this.failures = 0;
     this.lastState = undefined;
     this.lastTriggered = undefined;
+    this.active = new Map(); // kind -> when it ends (ms) or null: alarms reported by the live stream
+    this.sensors = []; // the site's devices, for their names
 
     // Bound once so unsubscribe() can remove this exact function on delete.
     this.onEvent = (event) => this.handleEvent(event);
@@ -81,9 +87,71 @@ class SomfyAlarmDevice extends Homey.Device {
   async handleEvent(event) {
     if (event.type === 'security_level') {
       await this.applyState(event.level);
+      // Disarming stops an intrusion or an SOS, even if `alarm.end` gets lost.
+      if (event.level === 'disarmed') await this.endAlarms(['intrusion', 'sos']);
     } else if (event.type === 'alarm') {
-      await this.applyTriggered(event.triggered);
+      if (event.triggered) await this.startAlarm(event);
+      else await this.endAlarms(event.kinds);
     }
+  }
+
+  async startAlarm({ kind, deviceIds, deviceType, endsAt }) {
+    const isNew = !this.active.has(kind);
+    this.active.set(kind, endsAt);
+    // The capability first: it drives the standard "generic alarm" card, which
+    // must not wait for the sensor's name.
+    await this.setCapabilityValue('alarm_generic', true).catch((err) => {
+      this.error('set alarm_generic', err);
+      errlog.add('set alarm_generic', err);
+    });
+    this.lastTriggered = true;
+    if (!isNew) return; // delivered twice, or another sensor in the same alarm
+
+    const sensor = await this.sensorName(deviceIds, deviceType);
+    await this.fireTriggered(kind, sensor);
+  }
+
+  async endAlarms(kinds) {
+    kinds.forEach((kind) => this.active.delete(kind));
+    if (!this.active.size) await this.applyTriggered(false);
+  }
+
+  // "Living room (motion detector)", several joined; the kind of sensor when the name cannot be
+  // read (a refused or slow call must not hold back an alarm).
+  async sensorName(ids, type) {
+    const fallback = typeLabel(type, this.homey.i18n.getLanguage());
+    if (!ids.length) return fallback;
+    try {
+      if (!ids.every((id) => this.sensors.some((s) => s.device_id === id))) {
+        this.sensors = await Promise.race([
+          this.client().getDevices(this.siteId()),
+          new Promise((resolve, reject) => {
+            this.homey.setTimeout(() => reject(new Error('timed out')), SENSOR_NAME_TIMEOUT);
+          }),
+        ]);
+      }
+    } catch (err) {
+      return fallback; // already logged by lib/somfy-account.js, unless slow
+    }
+    const names = ids
+      .map((id) => this.sensors.find((s) => s.device_id === id))
+      .filter(Boolean)
+      .map((s) => deviceName(s, this.homey.i18n.getLanguage()))
+      .filter(Boolean);
+    return names.join(', ') || fallback;
+  }
+
+  async fireTriggered(kind, sensor) {
+    const language = this.homey.i18n.getLanguage();
+    const type = kindLabel(kind, language);
+    const text = alarmText({
+      kind, sensor, language, timezone: this.homey.clock.getTimezone(),
+    });
+    this.note('alarm triggered', text);
+    await this.homey.flow
+      .getDeviceTriggerCard('somfy_alarm_triggered')
+      .trigger(this, { text, type, sensor }, {})
+      .catch(this.error);
   }
 
   startPolling() {
@@ -150,9 +218,18 @@ class SomfyAlarmDevice extends Homey.Device {
       // "alarm stopped" trigger while the siren is still going — the worst
       // possible moment to be wrong. Only when the stream is down does this
       // fall back to the guess, which is better than knowing nothing.
-      if (!isConnected()) {
-        await this.applyTriggered(Boolean(site.alarm && site.alarm.status && site.alarm.status !== 'none'));
+      //
+      // The same goes when the stream is up but has reported no alarm: nothing
+      // to contradict, and it un-sticks a value left over from before a restart.
+      // An alarm whose announced end has passed is over even if `alarm.end`
+      // never came; left set, the next one would not fire the standard card.
+      for (const [kind, endsAt] of this.active) {
+        if (endsAt && Date.now() > endsAt) this.active.delete(kind);
       }
+      const status = site.alarm && site.alarm.status;
+      const ringing = Boolean(status && status !== 'none');
+      if (ringing) errlog.info(`${this.getName()}: alarm.status`, `raw="${status}"`);
+      if (!isConnected() || !this.active.size) await this.applyTriggered(ringing);
 
       this.failures = 0;
       if (!this.getAvailable()) {
@@ -215,9 +292,14 @@ class SomfyAlarmDevice extends Homey.Device {
     this.lastTriggered = triggered;
     if (previous === undefined || previous === triggered) return;
 
-    this.note(triggered ? 'alarm triggered' : 'alarm cleared', '');
+    // From the poll: Somfy's site status says neither what nor where.
+    if (triggered) {
+      await this.fireTriggered('unknown', '');
+      return;
+    }
+    this.note('alarm cleared', '');
     await this.homey.flow
-      .getDeviceTriggerCard(triggered ? 'somfy_alarm_triggered' : 'somfy_alarm_cleared')
+      .getDeviceTriggerCard('somfy_alarm_cleared')
       .trigger(this, {}, {})
       .catch(this.error);
   }

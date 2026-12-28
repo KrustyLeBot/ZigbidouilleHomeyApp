@@ -233,6 +233,12 @@ class SomfyClient {
     return this.call('GET', `/v3/site/${siteId}`);
   }
 
+  // For the sensors' names: the alarm events only carry device ids.
+  async getDevices(siteId) {
+    const data = await this.call('GET', `/v3/site/${siteId}/device`);
+    return data.items || [];
+  }
+
   // The body field is `status`, not `security_level` — this app's own
   // GET /v3/site returns `security_level`, but the reference PUT client
   // (Minims/somfy-protect-api, update_security_level()) uses `status`. Using
