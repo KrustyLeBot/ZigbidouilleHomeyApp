@@ -32,6 +32,16 @@ class ZigbidouilleApp extends Homey.App {
     this.registerPetlibroFlows();
     this.registerPetkitFlows();
     this.registerFulliFlows();
+    this.registerShutterDockFlows();
+  }
+
+  // ShutterDock (drivers/shutterdock, firmware in devices/ShutterDock): one card
+  // per button of the remote, nothing else, since nothing else can be known.
+  registerShutterDockFlows() {
+    this.homey.flow.getActionCard('shutter_raise')
+      .registerRunListener(({ device }) => device.raise());
+    this.homey.flow.getActionCard('shutter_lower')
+      .registerRunListener(({ device }) => device.lower());
   }
 
   // Fulli toll badge (drivers/fulli-badge): switch its plate between two

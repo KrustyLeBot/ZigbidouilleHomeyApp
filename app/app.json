@@ -2333,6 +2333,84 @@
           }
         }
       ]
+    },
+    {
+      "id": "shutterdock",
+      "name": {
+        "en": "ShutterDock – Shutter 1",
+        "fr": "ShutterDock – Volet 1"
+      },
+      "class": "shutterblinds",
+      "capabilities": [
+        "shutter_up",
+        "shutter_down"
+      ],
+      "platforms": [
+        "local"
+      ],
+      "connectivity": [
+        "zigbee"
+      ],
+      "images": {
+        "small": "/drivers/shutterdock/assets/images/small.png",
+        "large": "/drivers/shutterdock/assets/images/large.png",
+        "xlarge": "/drivers/shutterdock/assets/images/xlarge.png"
+      },
+      "zigbee": {
+        "manufacturerName": [
+          "Zigbidouille"
+        ],
+        "productId": [
+          "ShutterDock"
+        ],
+        "endpoints": {
+          "1": {
+            "clusters": [
+              0,
+              3,
+              4,
+              5,
+              258
+            ],
+            "bindings": []
+          },
+          "2": {
+            "clusters": [
+              0,
+              3,
+              4,
+              5,
+              258
+            ],
+            "bindings": []
+          }
+        },
+        "learnmode": {
+          "image": "/drivers/shutterdock/assets/learnmode.svg",
+          "instruction": {
+            "en": "Plug in the ShutterDock close to the Homey. It is ready to pair while its light blinks blue; if it does not blink, hold its BOOT button for 5 seconds. It appears as two devices, one per shutter.",
+            "fr": "Branchez le ShutterDock près du Homey. Il est prêt à être appairé quand sa lumière clignote en bleu ; si elle ne clignote pas, maintenez son bouton BOOT pendant 5 secondes. Il apparaît en deux appareils, un par volet."
+          }
+        },
+        "devices": {
+          "shutter2": {
+            "class": "shutterblinds",
+            "capabilities": [
+              "shutter_up",
+              "shutter_down"
+            ],
+            "name": {
+              "en": "ShutterDock – Shutter 2",
+              "fr": "ShutterDock – Volet 2"
+            },
+            "images": {
+              "small": "/drivers/shutterdock/assets/images/small.png",
+              "large": "/drivers/shutterdock/assets/images/large.png",
+              "xlarge": "/drivers/shutterdock/assets/images/xlarge.png"
+            }
+          }
+        }
+      }
     }
   ],
   "brandColor": "#00A6A6",
@@ -3288,6 +3366,30 @@
           }
         }
       ]
+    },
+    "shutter_up": {
+      "type": "boolean",
+      "title": {
+        "en": "Up",
+        "fr": "Monter"
+      },
+      "getable": false,
+      "setable": true,
+      "uiComponent": "button",
+      "uiQuickAction": false,
+      "icon": "/assets/shutter_up.svg"
+    },
+    "shutter_down": {
+      "type": "boolean",
+      "title": {
+        "en": "Down",
+        "fr": "Descendre"
+      },
+      "getable": false,
+      "setable": true,
+      "uiComponent": "button",
+      "uiQuickAction": false,
+      "icon": "/assets/shutter_down.svg"
     }
   },
   "flow": {
@@ -6321,6 +6423,50 @@
                 }
               }
             ]
+          }
+        ]
+      },
+      {
+        "id": "shutter_raise",
+        "title": {
+          "en": "Raise the shutter",
+          "fr": "Monter le volet"
+        },
+        "titleFormatted": {
+          "en": "Raise the shutter",
+          "fr": "Monter le volet"
+        },
+        "hint": {
+          "en": "If the shutter is already moving, this stops it, like pressing the remote again.",
+          "fr": "Si le volet est déjà en mouvement, ceci l'arrête, comme un nouvel appui sur la télécommande."
+        },
+        "args": [
+          {
+            "name": "device",
+            "type": "device",
+            "filter": "driver_id=shutterdock"
+          }
+        ]
+      },
+      {
+        "id": "shutter_lower",
+        "title": {
+          "en": "Lower the shutter",
+          "fr": "Descendre le volet"
+        },
+        "titleFormatted": {
+          "en": "Lower the shutter",
+          "fr": "Descendre le volet"
+        },
+        "hint": {
+          "en": "If the shutter is already moving, this stops it, like pressing the remote again.",
+          "fr": "Si le volet est déjà en mouvement, ceci l'arrête, comme un nouvel appui sur la télécommande."
+        },
+        "args": [
+          {
+            "name": "device",
+            "type": "device",
+            "filter": "driver_id=shutterdock"
           }
         ]
       }

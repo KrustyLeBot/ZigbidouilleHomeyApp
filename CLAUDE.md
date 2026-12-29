@@ -10,7 +10,7 @@ one app can host several protocols side by side:
 
 | Protocol | Drivers | Stack |
 |---|---|---|
-| `zigbee` | `co-hs720es`, `shelly-em-gen4` | [`homey-zigbeedriver`](https://athombv.github.io/node-homey-zigbeedriver/) + [`zigbee-clusters`](https://github.com/athombv/node-zigbee-clusters) — never raw frames |
+| `zigbee` | `co-hs720es`, `shelly-em-gen4`, `shutterdock` (homemade, firmware in `devices/ShutterDock`) | [`homey-zigbeedriver`](https://athombv.github.io/node-homey-zigbeedriver/) + [`zigbee-clusters`](https://github.com/athombv/node-zigbee-clusters) — never raw frames |
 | `lan` | `x20plus` (Xiaomi vacuum) | miIO over UDP + AES-128, `lib/miio-client.js`, self-contained (dgram + crypto only) |
 | `lan` | `petlibro-plaf301` (Petlibro One RFID feeder) | HTTP + websocket to **petlibro-bridge** (`bridge/petlibro`, a container on the NAS) which speaks MQTT to the feeder |
 | `lan` | `petkit-t4` (Petkit Pura Max 2) | ESPHome web API (`lib/esphome-web-client.js`) of our firmware fork, KrustyLeBot/esphome-petkit-t4 — entities addressed by NAME, keep both sides in sync |
@@ -450,6 +450,17 @@ Polar re-run the command in an endless loop.
 
 Every broker restart (container update included) makes the feeders reboot and
 come back with a clock minutes off. Update the container away from meal times.
+
+## Hardware we build (`devices/`)
+
+One folder per homemade device, whatever its protocol (Zigbee, Matter, Thread),
+holding its firmware and a README with wiring and flashing steps. The Homey side
+stays a normal driver in `app/drivers`. An Arduino sketch must sit in a folder of
+its own name.
+
+**ShutterDock**: the manufacturer and model strings exist twice, in the sketch and
+in `app.json`, and must stay identical. **Never retry a shutter command**: a second
+press stops a moving shutter, so a retry after a lost answer undoes the first press.
 
 ## Hard rules (Homey Zigbee, learned the hard way elsewhere)
 

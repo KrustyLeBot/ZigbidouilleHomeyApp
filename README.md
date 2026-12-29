@@ -61,6 +61,7 @@ identifiers are English; only the display names are translated.
 | Petlibro One RFID Smart Feeder (`PLAF301`) | `petlibro-plaf301` | LAN (MQTT, via `bridge/petlibro`) |
 | Petkit Pura Max 2 (T4) litter box, reflashed with ESPHome | `petkit-t4` | LAN (ESPHome web API) |
 | Fulli toll badge (France) | `fulli-badge` | cloud |
+| ShutterDock — homemade dock for two radio shutter remotes | `shutterdock` | Zigbee |
 
 The Zigbee identity, MIoT field map or API surface of every one of them is
 written down in [docs/fingerprints.md](docs/fingerprints.md) — including the
@@ -469,6 +470,18 @@ succeeds when Fulli shows the new plate. How long the toll gantries take to know
 about it is **not known**. A refused password is never sent twice on its own, and
 if Fulli ever turns its bot check on, the driver stops and says so.
 
+### ShutterDock (`shutterdock`) · Zigbee, homemade
+
+For roller shutters that only obey their own radio remote. The dock is a device
+**we build**: an ESP32-H2 board presses the remotes' buttons through optocouplers.
+Its firmware, wiring table and flashing steps are in
+[devices/ShutterDock](devices/ShutterDock/README.md).
+
+One pairing creates **two shutters**, each with an **Up** and a **Down** button and
+two flow cards, *Raise the shutter* and *Lower the shutter*. Pressing again while
+the shutter moves stops it, exactly like the remote. No position or state is
+shown: the remotes give no feedback, so anything displayed would be a guess.
+
 ### kWh meter (virtual) (`kwh-meter`) · LAN (Homey's own local API)
 
 Not a physical device — this driver pairs a *virtual* meter to any other
@@ -740,6 +753,7 @@ app/                       the Homey app
     petlibro-plaf301/      Petlibro One RFID feeder             — lan (via bridge/petlibro)
     petkit-t4/             Petkit Pura Max 2 on ESPHome         — lan (ESPHome web API)
     fulli-badge/           Fulli toll badge, switches its plate — cloud
+    shutterdock/           our ShutterDock, 2 shutters          — zigbee (firmware in devices/)
   locales/                 en.json / fr.json
   settings/                7 tabs: log · Zigbee dump · raw miIO log · Imou · Somfy · Petlibro · Fulli
   test/                    node --test, no Homey needed (Fulli client against a fake site)
@@ -747,6 +761,8 @@ app/                       the Homey app
     shelly-energy/         dashboard widget — today's imported kWh for any meter_power device, one figure
     somfy-alarm/           dashboard widget — 3-wedge alarm dial, tap to arm/disarm
     tableau-electrique/    dashboard widget — breaker panel, tap to see what it feeds (no device, no backend)
+devices/                   hardware we build ourselves, one folder per device
+  ShutterDock/             Arduino firmware + wiring: ESP32-H2 pressing two shutter remotes (Zigbee)
 bridge/petlibro/           petlibro-bridge: stands in for the Petlibro cloud (container, image built by CI)
   src/feeder.js            the cloud's part for one PLAF301: time sync, acks, plans, events
   src/plans.js             local meals <-> the feeder's UTC plans, DST skips

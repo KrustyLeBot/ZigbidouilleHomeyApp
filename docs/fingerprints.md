@@ -976,3 +976,20 @@ waste covering, continuous rotation), multi-pet beyond weight ranges.
   widget. Signing in with an e-mail address sends a code; the customer number does not.
 - Not observed yet: the redirects after the password, the session's lifetime, and an
   account with several badges.
+
+---
+
+## ShutterDock — homemade dock for two shutter remotes (driver `shutterdock`)
+
+> **Status: not interviewed yet.** The identity below is what our own firmware
+> (`devices/ShutterDock`) declares; confirm it with the Zigbee dump after pairing.
+
+| field | value |
+|-------|-------|
+| `manufacturerName` | `Zigbidouille` |
+| `productId` (modelId) | `ShutterDock` |
+| device type | router (mains-powered) |
+| **ep1** / **ep2** | shutter 1 / shutter 2 — `windowCovering` (258), plus basic (0), identify (3), groups (4), scenes (5) |
+
+Only `upOpen` and `downClose` do anything. `stop` is accepted and ignored, and the
+position attributes keep their default values: they mean nothing.
