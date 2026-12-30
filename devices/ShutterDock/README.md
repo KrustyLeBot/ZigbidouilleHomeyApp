@@ -4,7 +4,7 @@ A Zigbee dock for two radio shutter remotes. An ESP32-H2 presses the remotes'
 buttons through optocouplers, and Homey sees two shutters
 (driver [`shutterdock`](../../app/drivers/shutterdock)).
 
-Status: the sketch compiles and links against Espressif's core 3.3.12. It has
+Status: the sketch compiles and links against Espressif's cores 4.0.0 and 3.3.12. It has
 not run on a real board yet.
 
 ## Wiring
@@ -35,7 +35,7 @@ For each button:
 
 1. Arduino IDE → File → Preferences → Additional boards manager URLs:
    `https://espressif.github.io/arduino-esp32/package_esp32_index.json`
-2. Boards Manager → install **esp32 by Espressif Systems**, version **3.3.12**.
+2. Boards Manager → install **esp32 by Espressif Systems**, version **4.0.0** (3.3.12 works too).
 3. Open `ShutterDock.ino` and set the Tools menu:
 
 | Setting | Value |

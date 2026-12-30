@@ -1,7 +1,7 @@
 // ShutterDock: drives two radio shutter remotes from Zigbee, by pressing their buttons.
 // Board: ESP32-H2, one optocoupler per remote button. Wiring and flashing: see README.md.
 //
-// Arduino IDE, "esp32 by Espressif Systems" 3.3.12. Tools menu:
+// Arduino IDE, "esp32 by Espressif Systems" 4.0.0 (3.3.12 works too). Tools menu:
 //   Board:            ESP32H2 Dev Module
 //   USB CDC On Boot:  Enabled
 //   Flash Size:       4MB (32Mb)
